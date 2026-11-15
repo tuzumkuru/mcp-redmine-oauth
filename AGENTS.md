@@ -25,7 +25,7 @@ A remote MCP server, built with FastMCP 3 (Python), that connects AI agents to a
 
 | File | What it holds |
 |---|---|
-| [docs/plan.md](docs/plan.md) | Work packages (WP-NN) under Now, Next and Later, with tasks and backlog. The source of truth for scheduled work |
+| [docs/plan.md](docs/plan.md) | Backlog and current sprint |
 | [docs/decisions.md](docs/decisions.md) | Decision records (DR-NNN) |
 | [docs/risks.md](docs/risks.md) | Risk register (RISK-NNN) |
 | [docs/reports/](docs/reports/) | Reviews and investigations |
@@ -35,7 +35,7 @@ A remote MCP server, built with FastMCP 3 (Python), that connects AI agents to a
 
 ## How We Work
 
-- **Plan first.** Work comes from `docs/plan.md`, in work packages: IDs are permanent, priority is the order under *Now*, *Next* and *Later*. Mark the task you work on `[-]`; one at a time. Mark it `[x]` when done, `[!]` with a reason when blocked, `[~]` with a reason when skipped. New ideas go to the backlog, agreed with the maintainer first.
+- **Plan first.** Work comes from the current sprint in `docs/plan.md`. Mark the item you work on `[-]`, then `[x]`, `[!]` or `[~]` with a reason. New ideas go to the backlog once the maintainer agrees.
 - **Decisions are written down.** A change that departs from `docs/architecture.md` or a decision record gets a DR first, then the code.
 - **Tests run before every commit:** `pytest`. CI runs them on every pull request (see the plan for the CI work).
 - **Ask before acting** on anything public (pushes, pull requests, comments, releases) or on a deployed server.

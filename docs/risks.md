@@ -4,10 +4,10 @@ One row per risk, plus a section where a risk needs detail. Scoring: likelihood 
 
 | ID | Title | Likelihood | Impact | Score | Mitigation | Status |
 |----|-------|------------|--------|-------|------------|--------|
-| RISK-001 | Server treats a user as having every scope after a token refresh | H | M | high | WP-08: keep scopes in the FastMCP token | open |
-| RISK-002 | Recreating the container logs every user out | H | M | high | WP-08: fixed signing key, storage on a volume | open |
-| RISK-003 | Consent screen is off, so the confused-deputy protection is off | M | H | high | WP-08: decide the consent setting | open |
-| RISK-004 | Per-session tool hiding will not work on the sessionless MCP protocol | M | M | medium | WP-08: use per-tool scope checks, not session state | open |
+| RISK-001 | Server treats a user as having every scope after a token refresh | H | M | high | Keep scopes in the FastMCP token | open |
+| RISK-002 | Recreating the container logs every user out | H | M | high | Fixed signing key, storage on a volume | open |
+| RISK-003 | Consent screen is off, so the confused-deputy protection is off | M | H | high | Decide the consent setting | open |
+| RISK-004 | Per-session tool hiding will not work on the sessionless MCP protocol | M | M | medium | Use per-tool scope checks, not session state | open |
 | RISK-005 | Clients whose metadata lists a fixed loopback port (e.g. GitHub Copilot CLI) cannot log in | M | L | low | Watch; `enable_cimd=False` if needed | monitoring |
 
 ## RISK-001 — Scope over-grant after refresh
