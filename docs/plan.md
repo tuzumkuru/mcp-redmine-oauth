@@ -34,6 +34,8 @@ None.
 - **Reading:** `list_issues` filters for author (also `"me"`), category and created or updated date; show author and created date in each row
 - **Reading:** first line of the `list_issues` description says to use `assigned_to_id="me"` for the user's own issues
 - **Reading:** `get_current_user` tool, since some clients, such as Open WebUI, show tools but not resources
+- **Reading:** give the model the Redmine base URL once, so it can build issue links itself instead of a link on every issue
+- **MCP quality:** one pagination format for every list, ending with how many results are left and the offset for the next page
 - **Reading:** custom field IDs in `get_issue_details`, and field names instead of IDs in history changes
 - **Reading:** the project's issue custom fields in `get_project_details`; check first what a non-admin user gets
 - **Reading:** `list_projects` tool with paging; `redmine://projects/active` reads every page, not the first 25
@@ -58,7 +60,7 @@ None.
 - **Reliability:** escape IDs and page titles in URLs; reuse one HTTP client
 - **MCP quality:** tool annotations on every tool, with a test
 - **MCP quality:** tool allowlist by environment variable
-- **MCP quality:** response size limit and one pagination format
+- **MCP quality:** response size limit
 - **MCP quality:** mark Redmine text as data, not instructions
 - **MCP quality:** split `tools.py` by area
 - **MCP quality:** fix `rename_wiki_page`
