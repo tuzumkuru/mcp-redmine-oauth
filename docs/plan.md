@@ -2,7 +2,7 @@
 
 Progress: `[ ]` not started · `[-]` in progress · `[x]` done · `[!]` blocked · `[~]` skipped
 
-Open work is in the backlog, by priority: P1 next, P2 soon, P3 someday. The maintainer picks a few items into a sprint (`S-NN`) when the work is needed. A sprint ends with a release when it changes the server. Decisions are in [decisions.md](decisions.md), risks in [risks.md](risks.md).
+Open work is in the backlog, by priority: Next, Soon and Someday. The maintainer picks a few items into a sprint (`S-NN`) when the work is needed. A sprint ends with a release when it changes the server. Decisions are in [decisions.md](decisions.md), risks in [risks.md](risks.md).
 
 ---
 
@@ -29,8 +29,9 @@ None.
 
 ## Backlog
 
-### P1
+### Next
 
+- **Reading:** fix `get_issue_relations`, which gets 403 on every issue: Redmine's relations endpoint needs `manage_issue_relations`, which the read scopes lack; read them with `/issues/<id>.json?include=relations`
 - **Reading:** `list_issues` filters for author (also `"me"`), category and created or updated date; show author and created date in each row
 - **Reading:** first line of the `list_issues` description says to use `assigned_to_id="me"` for the user's own issues
 - **Reading:** `get_current_user` tool, since some clients, such as Open WebUI, show tools but not resources
@@ -44,7 +45,7 @@ None.
 - **Drafts:** `status_id` in `draft_new_issue`
 - **Login:** persistent, encrypted login storage, so a restart does not log users out (RISK-002)
 
-### P2
+### Soon
 
 - **Login:** keep the granted scopes in FastMCP's token and remove `_scope_store` (RISK-001)
 - **Login:** hide tools the user's scopes do not allow (RISK-004)
@@ -68,7 +69,7 @@ None.
 - **CI:** test Redmine in Docker, and lint, type check and integration tests against Redmine 6.1 and 7.0 (DR-004)
 - **CI:** Dependabot
 
-### P3
+### Someday
 
 - **Reading:** labels for list, user and version custom field values
 - **Reading:** a project's trackers, statuses, categories, members and custom fields in one call
