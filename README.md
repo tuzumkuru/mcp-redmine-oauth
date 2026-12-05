@@ -1,6 +1,6 @@
 # mcp-redmine-oauth — Redmine FastMCP Server with OAuth
 
-A centrally-deployed MCP server for [Redmine](https://www.redmine.org/) with OAuth 2.0 authentication. An administrator deploys it once; users connect by authorizing through Redmine — no API keys or per-user setup required. Built with [FastMCP 3](https://github.com/jlowin/fastmcp).
+A centrally-deployed MCP server for [Redmine](https://www.redmine.org/) with OAuth 2.0 authentication. An administrator deploys it once; users connect by authorizing through Redmine — no API keys or per-user setup required. Built with [FastMCP 4](https://github.com/jlowin/fastmcp).
 
 ## How it works
 
@@ -10,7 +10,7 @@ MCP Client (Claude Desktop, MCP Inspector, …)
         │  Authorization: Bearer <fastmcp-jwt>
         ▼
 ┌─────────────────────────────┐
-│      FastMCP 3 Server       │
+│      FastMCP 4 Server       │
 │  OAuthProxy (port 8000)     │──── token exchange ────▶ Redmine OAuth
 │  Token store (in-memory)    │◀─── access token ────────
 │                             │

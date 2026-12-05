@@ -1,0 +1,185 @@
+"""Tests for the server as a whole: what it registers and which MCP protocol versions it serves.
+
+The HTTP app runs in-process (FastMCP's asgi_server, no socket). The provider's token
+check is stubbed, so no Redmine is needed.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+from unittest.mock import patch
+
+import pytest
+from fastmcp.server.auth import AccessToken
+from fastmcp.utilities.tests import asgi_server
+
+from mcp_redmine_oauth.scopes import VIEW_ISSUES
+
+TOOLS = {
+    "create_issue",
+    "create_project",
+    "draft_issue_update",
+    "draft_new_issue",
+    "draft_new_project",
+    "get_issue_details",
+    "get_issue_relations",
+    "get_project_details",
+    "get_project_versions",
+    "get_wiki_page",
+    "list_issues",
+    "list_time_entries",
+    "rename_wiki_page",
+    "search_issues",
+    "update_issue",
+    "update_project",
+    "update_wiki_page",
+}
+RESOURCES = {
+    "redmine://enumerations/priorities",
+    "redmine://issue-statuses",
+    "redmine://projects/active",
+    "redmine://trackers",
+    "redmine://users/me",
+}
+PROMPTS = {"draft_bug_report", "summarize_ticket"}
+OAUTH_ROUTES = {
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/oauth-protected-resource/mcp",
+    "/authorize",
+    "/token",
+    "/register",
+    "/auth/callback",
+}
+
+HANDSHAKE_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25"]
+SESSIONLESS_VERSION = "2026-07-28"
+
+GOOD_TOKEN = "good-token"
+MCP_HEADERS = {
+    "Accept": "application/json, text/event-stream",
+    "Content-Type": "application/json",
+}
+
+
+@pytest.fixture(scope="module")
+def server():
+    """Import server.py once with dummy settings and no .env file."""
+    with pytest.MonkeyPatch.context() as mp, patch("dotenv.load_dotenv"):
+        mp.setenv("REDMINE_URL", "https://redmine.example.com")
+        mp.setenv("REDMINE_CLIENT_ID", "cid")
+        mp.setenv("REDMINE_CLIENT_SECRET", "csec")
+        mp.setenv("MCP_BASE_URL", "http://127.0.0.1")
+        mp.delenv("REDMINE_SCOPES", raising=False)
+        return importlib.import_module("mcp_redmine_oauth.server")
+
+
+@pytest.fixture()
+def logged_in(server, monkeypatch):
+    """Accept GOOD_TOKEN as a login holding only VIEW_ISSUES."""
+
+    async def load_access_token(token: str) -> AccessToken | None:
+        if token != GOOD_TOKEN:
+            return None
+        return AccessToken(
+            token="redmine-token", client_id="u1", scopes=[VIEW_ISSUES], expires_at=None
+        )
+
+    monkeypatch.setattr(server.auth, "load_access_token", load_access_token)
+    return server
+
+
+def _rpc(request_id: int, method: str, params: dict | None = None) -> dict:
+    message = {"jsonrpc": "2.0", "id": request_id, "method": method}
+    if params is not None:
+        message["params"] = params
+    return message
+
+
+def _initialize(version: str) -> dict:
+    params = {
+        "protocolVersion": version,
+        "capabilities": {},
+        "clientInfo": {"name": "test", "version": "1"},
+    }
+    return _rpc(1, "initialize", params)
+
+
+INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+
+
+def _result(response) -> dict:
+    """Return the JSON-RPC result from a JSON or an SSE response."""
+    if "text/event-stream" in response.headers.get("content-type", ""):
+        data = [line[5:].strip() for line in response.text.splitlines() if line.startswith("data:")]
+        return json.loads(data[-1])["result"]
+    return response.json()["result"]
+
+
+# --- Server start ---
+
+
+@pytest.mark.asyncio
+async def test_server_registers_all_tools(server):
+    assert {t.name for t in await server.mcp.list_tools()} == TOOLS
+
+
+@pytest.mark.asyncio
+async def test_server_registers_all_resources(server):
+    assert {str(r.uri) for r in await server.mcp.list_resources()} == RESOURCES
+
+
+@pytest.mark.asyncio
+async def test_server_registers_all_prompts(server):
+    assert {p.name for p in await server.mcp.list_prompts()} == PROMPTS
+
+
+def test_http_app_serves_mcp_and_oauth_routes(server):
+    app = server.mcp.http_app(transport="streamable-http")
+    paths = {getattr(route, "path", None) for route in app.routes}
+    assert OAUTH_ROUTES | {"/mcp"} <= paths
+
+
+# --- Protocol versions ---
+
+
+@pytest.mark.asyncio
+async def test_request_without_token_is_refused_with_resource_metadata(server):
+    async with asgi_server(server.mcp, transport="streamable-http") as running:
+        async with running.http_client() as http:
+            response = await http.post("/mcp", headers=MCP_HEADERS, json=_initialize("2025-06-18"))
+    assert response.status_code == 401
+    assert "/.well-known/oauth-protected-resource/mcp" in response.headers["www-authenticate"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("version", HANDSHAKE_VERSIONS)
+async def test_handshake_client_gets_its_version_and_lists_tools(logged_in, version):
+    headers = {**MCP_HEADERS, "Authorization": f"Bearer {GOOD_TOKEN}"}
+    async with asgi_server(logged_in.mcp, transport="streamable-http") as running:
+        async with running.http_client(headers=headers) as http:
+            init = await http.post("/mcp", json=_initialize(version))
+            session_headers = {
+                "Mcp-Session-Id": init.headers["mcp-session-id"],
+                "MCP-Protocol-Version": version,
+            }
+            await http.post("/mcp", headers=session_headers, json=INITIALIZED)
+            tools = await http.post("/mcp", headers=session_headers, json=_rpc(2, "tools/list"))
+
+    assert _result(init)["protocolVersion"] == version
+    assert {t["name"] for t in _result(tools)["tools"]} == TOOLS
+
+
+@pytest.mark.asyncio
+async def test_sessionless_client_gets_2026_07_28_and_calls_a_tool(logged_in):
+    async with asgi_server(logged_in.mcp, transport="streamable-http") as running:
+        async with running.client(auth=GOOD_TOKEN, mode="auto") as client:
+            version = client.protocol_version
+            session_id = client.transport.get_session_id()
+            result = await client.call_tool(
+                "draft_new_issue", {"project_id": "demo", "subject": "Printer offline"}
+            )
+
+    assert version == SESSIONLESS_VERSION
+    assert session_id is None
+    assert "https://redmine.example.com/projects/demo/issues/new?" in result.content[0].text

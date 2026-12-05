@@ -4,14 +4,14 @@ Guidance for AI agents (Claude Code, Codex, Copilot, ...) working in this reposi
 
 ## What This Repo Is
 
-A remote MCP server, built with FastMCP 3 (Python), that connects AI agents to a Redmine 6.1+ instance through Redmine's own OAuth 2.0 provider. Each user logs in with their Redmine account and the agent acts as that user. No shared API keys or service accounts. Deployed centrally: one server, every user authorizes through Redmine.
+A remote MCP server, built with FastMCP 4 (Python), that connects AI agents to a Redmine 6.1+ instance through Redmine's own OAuth 2.0 provider. Each user logs in with their Redmine account and the agent acts as that user. No shared API keys or service accounts. Deployed centrally: one server, every user authorizes through Redmine.
 
 ## Key Facts
 
 | Item | Value |
 |---|---|
 | Package | `mcp-redmine-oauth` |
-| MCP framework | FastMCP `>=3.4.8,<4.0.0` |
+| MCP framework | FastMCP `>=4.2.7,<5` |
 | Redmine | 6.1+ (OAuth 2.0 provider) |
 | Auth | OAuth 2.0 authorization code; the agent acts as the logged-in user |
 | Deployment | Docker / docker compose |

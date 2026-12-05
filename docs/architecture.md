@@ -9,7 +9,7 @@ MCP Client (e.g. Claude Desktop)
         │  Authorization: Bearer <fastmcp-jwt>
         ▼
 ┌──────────────────────────┐
-│     FastMCP 3.0 Server   │
+│      FastMCP 4 Server    │
 │                          │
 │  OAuthProxy              │──── back-channel token exchange ────▶ Redmine OAuth
 │  Token Store (encrypted) │◀─── access token + refresh token ────
@@ -19,11 +19,13 @@ MCP Client (e.g. Claude Desktop)
 └──────────────────────────┘
 ```
 
+The server answers MCP on `/mcp` and chooses the protocol version per connection. It serves the handshake versions 2024-11-05 to 2025-11-25, where the client opens a session with `initialize`, and the sessionless version 2026-07-28.
+
 ---
 
 ## Authentication Flow
 
-FastMCP 3.0's `OAuthProxy` is used. It bridges Redmine's OAuth 2.0 endpoints to the MCP client, handling the confidential client exchange server-side.
+FastMCP 4's `OAuthProxy` is used. It bridges Redmine's OAuth 2.0 endpoints to the MCP client, handling the confidential client exchange server-side.
 
 1. MCP client connects to FastMCP and discovers OAuth metadata via `/.well-known/oauth-authorization-server`.
 2. Client redirects the user to Redmine's authorization endpoint (with auto-collected scopes, filtered by `REDMINE_SCOPES` if set).

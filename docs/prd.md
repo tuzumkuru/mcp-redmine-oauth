@@ -3,7 +3,7 @@
 ## Redmine FastMCP Server with OAuth
 
 **Version:** 1.0
-**Stack:** FastMCP 3.0 (Python), Redmine 6.1+
+**Stack:** FastMCP 4 (Python), Redmine 6.1+
 
 ---
 
