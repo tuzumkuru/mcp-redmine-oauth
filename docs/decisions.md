@@ -4,10 +4,11 @@ One row per decision, plus a section with **Context**, **Options**, **Decision**
 
 | ID | Title | Status | Decision |
 |----|-------|--------|----------|
-| DR-001 | FastMCP version line | decided | `fastmcp>=3.4.8,<4`; 4.x in the backlog |
+| DR-001 | FastMCP version line | superseded | `fastmcp>=3.4.8,<4`; replaced by DR-005 |
 | DR-002 | What to do with PR #2 | decided | Closed unmerged; the work is redone from scratch |
 | DR-003 | How writes reach Redmine | decided | Link tools that open a prefilled Redmine form; write tools stay, shown only when the token holds the write scopes |
 | DR-004 | How changes are tested | decided | Every change is tested in CI, including against a real Redmine (6.1 and 7.0), before release |
+| DR-005 | Move to FastMCP 4.x | decided | `fastmcp>=4.2.7,<5`; replaces DR-001 |
 
 ---
 
@@ -22,7 +23,7 @@ One row per decision, plus a section with **Context**, **Options**, **Decision**
 | `>=3.4.8,<4` | Fixes the login; all 90 tests pass on 3.4.8; no code change | Stays on the older protocol |
 | Move to 4.x now | Newest protocol, scope step-up | Young (11 patch releases in 5 weeks); breaking changes |
 
-**Decision.** `fastmcp>=3.4.8,<4`, released as v0.5.1 on 2026-10-06. Moving to 4.x is in the backlog.
+**Decision.** `fastmcp>=3.4.8,<4`, released as v0.5.1 on 2026-10-06. Moving to 4.x is in the backlog. Superseded by DR-005 on 2026-12-05.
 
 **Consequences.** The server speaks MCP up to protocol 2025-11-25. Per-tool scope challenges and sessionless MCP wait for the 4.x move.
 
@@ -79,3 +80,25 @@ One row per decision, plus a section with **Context**, **Options**, **Decision**
 **Decision.** Every change is tested in CI before release: lint, type check and unit tests, plus integration tests against Redmine 6.1 and 7.0 running in Docker with seeded data and an OAuth app. Decided by the maintainer on 2026-10-06.
 
 **Consequences.** CI runs the unit tests on every push and pull request from v0.6.0 (maintainer, 2026-10-13). A test Redmine (compose file and seed script) and the CI workflows that use it come next. New tools get an integration test.
+
+## DR-005 — Move to FastMCP 4.x
+
+**Context.** DR-001 kept the server on `fastmcp>=3.4.8,<4`. FastMCP 4.0 (2026-08-31) is built on MCP Python SDK v2. One server answers the handshake protocol versions 2024-11-05 to 2025-11-25 and the sessionless version 2026-07-28, chosen per connection. Advisory GHSA-78c8-3jhx-5mg7 (an authorization code or refresh token redeemed twice under concurrency) affects every release up to 4.2.3, 3.x included, and is fixed only in 4.2.4. Later releases change refresh tokens in `OAuthProxy`: a replaced refresh token presented again more than 60 seconds later ends the login (4.2.5), and revocation races are closed (4.2.7). 4.x also removes expired entries from its login store and can expire unused client registrations. On 4.2.7 all 116 unit tests pass with no code change, on Python 3.11 and 3.13. The server answers protocol versions 2025-03-26, 2025-06-18, 2025-11-25 and 2026-07-28. A login store written by 3.4.11 is read by 4.2.7.
+
+**Options**
+
+| Option | For | Against |
+|--------|-----|---------|
+| Stay on `>=3.4.8,<4` | No change | The advisory stays open; no handling of refresh token reuse; the login store is never cleaned; no sessionless protocol |
+| `>=4.2.7,<5` | Advisory fixed; refresh and revocation fixes; old and new clients served; no code change | Young line with frequent OAuth changes; FastMCP's calls to Redmine use httpx2 and the system CA store |
+| `>=4.2.7,<4.3` | As above, with fewer unreviewed changes | Each minor release, security fixes included, needs a manual bump |
+
+**Decision.** `fastmcp>=4.2.7,<5`. Decided by the maintainer on 2026-12-05.
+
+**Consequences.**
+- The move needs no source change. `pyproject.toml`, `AGENTS.md`, `docs/architecture.md`, `README.md` and `CHANGELOG.md` change, and tests for the server start, the protocol versions and the refresh path are added.
+- New clients use the sessionless protocol, so no feature may depend on MCP session state (RISK-004).
+- A replaced refresh token presented after 60 seconds logs the user out. The S-01 fix that accepts it again within 60 seconds builds on 4.x.
+- `_extract_upstream_claims` also runs on the silent refresh, so RISK-001 narrows to restarts.
+- A login store on a volume survives later FastMCP upgrades, since its format and keys did not change.
+- DR-001 is superseded.
