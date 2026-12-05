@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import time
@@ -15,7 +16,8 @@ from fastmcp.server.auth.oauth_proxy import proxy as oauth_proxy_module
 from fastmcp.utilities.tests import asgi_server
 from key_value.aio.stores.memory import MemoryStore
 
-from mcp_redmine_oauth.auth import RedmineProvider, RedmineTokenVerifier
+from mcp_redmine_oauth import auth as auth_module
+from mcp_redmine_oauth.auth import REFRESH_RETRY_WINDOW_SECONDS, RedmineProvider, RedmineTokenVerifier
 from mcp_redmine_oauth.scopes import VIEW_ISSUES, get_registered_scopes
 
 
@@ -116,6 +118,7 @@ class FakeRedmine:
         self.issued = 0
         self.valid_access_tokens: set[str] = set()
         self.refreshed_with: list[str | None] = []
+        self.refresh_delay_seconds = 0.0
 
     def _token_response(self) -> dict:
         self.issued += 1
@@ -134,6 +137,7 @@ class FakeRedmine:
 
     async def refresh_token(self, url: str, *, refresh_token: str | None = None, **params) -> dict:
         self.refreshed_with.append(refresh_token)
+        await asyncio.sleep(self.refresh_delay_seconds)
         return self._token_response()
 
     async def aclose(self) -> None:
@@ -236,6 +240,14 @@ def _expire_redmine_token(redmine: FakeRedmine, access_token: str, monkeypatch) 
     monkeypatch.setattr(oauth_proxy_module, "time", clock)
 
 
+def _move_clocks_past_the_retry_window(monkeypatch) -> None:
+    """Move RedmineProvider's clock and OAuthProxy's clock past the retry window."""
+    seconds = REFRESH_RETRY_WINDOW_SECONDS + 1
+    later, later_monotonic = time.time() + seconds, time.monotonic() + seconds
+    monkeypatch.setattr(oauth_proxy_module, "time", SimpleNamespace(time=lambda: later, monotonic=time.monotonic))
+    monkeypatch.setattr(auth_module, "time", SimpleNamespace(time=time.time, monotonic=lambda: later_monotonic))
+
+
 @pytest.mark.asyncio
 async def test_login_gives_a_token_that_carries_the_redmine_scopes(mcp, provider):
     async with asgi_server(mcp) as running, running.http_client() as http:
@@ -305,3 +317,75 @@ async def test_silent_refresh_captures_the_scopes_redmine_granted(mcp, provider,
     access = await provider.load_access_token(tokens["access_token"])
 
     assert access.scopes == [VIEW_ISSUES]
+
+
+# --- A refresh token replaced within the retry window ---
+
+
+@pytest.mark.asyncio
+async def test_concurrent_refreshes_with_one_token_get_the_same_tokens_and_call_redmine_once(mcp, redmine):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        redmine.refresh_delay_seconds = 0.05
+        first, second = await asyncio.gather(
+            _client_refresh(http, client_id, tokens["refresh_token"]),
+            _client_refresh(http, client_id, tokens["refresh_token"]),
+        )
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert first.json() == second.json()
+    assert redmine.refreshed_with == ["rm-refresh-1"]
+
+
+@pytest.mark.asyncio
+async def test_retry_within_the_window_gets_the_same_tokens_and_they_work(mcp, provider, redmine):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        lost = await _client_refresh(http, client_id, tokens["refresh_token"])
+        retry = await _client_refresh(http, client_id, tokens["refresh_token"])
+
+    assert retry.status_code == 200, retry.text
+    assert retry.json() == lost.json()
+    assert redmine.refreshed_with == ["rm-refresh-1"]
+    access = await provider.load_access_token(retry.json()["access_token"])
+    assert access.token == "rm-access-2"
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_from_a_retry_works(mcp, redmine):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        await _client_refresh(http, client_id, tokens["refresh_token"])
+        retry = await _client_refresh(http, client_id, tokens["refresh_token"])
+        after_retry = await _client_refresh(http, client_id, retry.json()["refresh_token"])
+
+    assert after_retry.status_code == 200, after_retry.text
+    assert redmine.refreshed_with == ["rm-refresh-1", "rm-refresh-2"]
+
+
+@pytest.mark.asyncio
+async def test_other_client_cannot_use_a_replaced_refresh_token(mcp, redmine):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        owner_id, tokens = await _log_in(http)
+        other_id, _ = await _log_in(http)
+        owners_refresh = await _client_refresh(http, owner_id, tokens["refresh_token"])
+        from_other = await _client_refresh(http, other_id, tokens["refresh_token"])
+        owners_next = await _client_refresh(http, owner_id, owners_refresh.json()["refresh_token"])
+
+    assert from_other.json()["error"] == "invalid_grant"
+    assert "access_token" not in from_other.json()
+    assert owners_next.status_code == 200, owners_next.text
+
+
+@pytest.mark.asyncio
+async def test_reuse_after_the_window_ends_the_login(mcp, provider, monkeypatch):
+    """After the window, FastMCP takes the reuse as a replay and ends the grant."""
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        refreshed = await _client_refresh(http, client_id, tokens["refresh_token"])
+        _move_clocks_past_the_retry_window(monkeypatch)
+        late_retry = await _client_refresh(http, client_id, tokens["refresh_token"])
+
+    assert late_retry.json()["error"] == "invalid_grant"
+    assert await provider.load_access_token(refreshed.json()["access_token"]) is None

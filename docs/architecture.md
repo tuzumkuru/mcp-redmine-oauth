@@ -39,6 +39,7 @@ For subsequent requests:
 - Client sends `Authorization: Bearer <fastmcp-jwt>` with every MCP request.
 - FastMCP validates the JWT, looks up the corresponding Redmine token, and injects it into Redmine API calls.
 - Token refresh is handled transparently by FastMCP before each Redmine call.
+- When the client refreshes its own tokens, FastMCP replaces the refresh token every time. `RedmineProvider` keeps each refresh's answer in memory for 60 seconds and gives it again to the same client for the old refresh token, so a client that lost the answer is not logged out. After 60 seconds FastMCP takes a reuse as a replay and ends the login.
 
 **Multi-user:** Each MCP client session has its own FastMCP JWT and its own stored Redmine token. The server is multi-tenant by design.
 

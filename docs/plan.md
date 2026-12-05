@@ -8,8 +8,8 @@ Open work is in the backlog, by priority: Next, Soon and Someday. The maintainer
 
 **S-01:** stop sign-in drops and move to FastMCP 4.x. Ends with a release.
 
-- [-] **FastMCP:** move to 4.x and the sessionless MCP protocol
-- [ ] **Login:** accept a just-rotated refresh token again for about 60 seconds, so a refresh whose answer the client lost does not log the user out
+- [x] **FastMCP:** move to 4.x and the sessionless MCP protocol
+- [-] **Login:** accept a just-rotated refresh token again for about 60 seconds, so a refresh whose answer the client lost does not log the user out
 - [ ] **Login:** keep FastMCP's encrypted login store on a volume, so a restart does not log users out (RISK-002)
 
 ## Backlog
