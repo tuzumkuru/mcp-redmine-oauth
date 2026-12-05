@@ -2,40 +2,25 @@
 
 Progress: `[ ]` not started · `[-]` in progress · `[x]` done · `[!]` blocked · `[~]` skipped
 
-Open work is in the backlog, by priority: Next, Soon and Someday. The maintainer picks a few items into a sprint (`S-NN`) when the work is needed. A sprint ends with a release when it changes the server. Decisions are in [decisions.md](decisions.md), risks in [risks.md](risks.md).
-
----
-
-## Done
-
-| Work | Release |
-|---|---|
-| MVP: OAuth proxy to Redmine, `get_issue_details` | v0.1.0 |
-| Docker image and compose | v0.3.0 |
-| Read tools and resources | v0.3.0 |
-| More read tools: `list_issues`, relations, projects, versions, time entries | v0.4.0 |
-| Write tools and prompts | v0.5.0 |
-| Claude Code login fix (DR-001) | v0.5.1 |
-| Draft tools (DR-003), CI with unit tests | v0.6.0 |
-| History paging in `get_issue_details` | v0.7.0 |
-
----
+Open work is in the backlog, by priority: Next, Soon and Someday. The maintainer picks a few items into a sprint (`S-NN`) when the work is needed. Finished work is in [CHANGELOG.md](../CHANGELOG.md), decisions in [decisions.md](decisions.md), risks in [risks.md](risks.md).
 
 ## Current sprint
 
-None.
+**S-01:** stop sign-in drops and move to FastMCP 4.x. Ends with a release.
 
----
+- [ ] **FastMCP:** move to 4.x and the sessionless MCP protocol
+- [ ] **Login:** accept a just-rotated refresh token again for about 60 seconds, so a refresh whose answer the client lost does not log the user out
+- [ ] **Login:** keep FastMCP's encrypted login store on a volume, so a restart does not log users out (RISK-002)
 
 ## Backlog
 
 ### Next
 
-- **Reading:** fix `get_issue_relations`, which gets 403 on every issue: Redmine's relations endpoint needs `manage_issue_relations`, which the read scopes lack; read them with `/issues/<id>.json?include=relations`
+- **Reading:** fix `get_issue_relations`, which gets 403 on every issue; read relations with `/issues/<id>.json?include=relations`, which the read scopes allow
 - **Reading:** `list_issues` filters for author (also `"me"`), category and created or updated date; show author and created date in each row
 - **Reading:** first line of the `list_issues` description says to use `assigned_to_id="me"` for the user's own issues
-- **Reading:** `get_current_user` tool, since some clients, such as Open WebUI, show tools but not resources
-- **Reading:** give the model the Redmine base URL once, so it can build issue links itself instead of a link on every issue
+- **Reading:** `get_current_user` tool, for clients that show tools but not resources
+- **Reading:** give the model the Redmine base URL once, so it can build issue links itself
 - **MCP quality:** one pagination format for every list, ending with how many results are left and the offset for the next page
 - **Reading:** custom field IDs in `get_issue_details`, and field names instead of IDs in history changes
 - **Reading:** the project's issue custom fields in `get_project_details`; check first what a non-admin user gets
@@ -43,7 +28,6 @@ None.
 - **Reading:** `list_wiki_pages` tool
 - **Reading:** search wiki pages
 - **Drafts:** `status_id` in `draft_new_issue`
-- **Login:** persistent, encrypted login storage, so a restart does not log users out (RISK-002)
 
 ### Soon
 
@@ -79,22 +63,7 @@ None.
 - **Writing:** time entries
 - **Writing:** watchers and issue relations
 - **Writing:** upload attachments
-- **Security:** full review written up in `docs/reports/`, covering:
-  - threat model
-  - OAuth flow
-  - token storage
-  - scope enforcement
-  - input handling
-  - prompt injection
-  - transport and CORS
-  - logging
-  - dependencies
-  - static analysis
-  - secrets in git history
-  - container
-  - reference deployment
-  - GitHub repo settings
+- **Security:** full review in `docs/reports/`: threat model, OAuth flow, token storage, scope enforcement, input handling, prompt injection, transport and CORS, logging, dependencies, static analysis, secrets in git history, container, reference deployment, GitHub repo settings
 - **Release 1.0:** README, `.env.example`, deployment guide, LICENSE, SECURITY.md, image on GHCR
 - **Release:** PyPI and the MCP registry
-- **FastMCP:** move to 4.x and the sessionless MCP protocol, once 4.x settles
 - **Redmine 7:** webhooks
