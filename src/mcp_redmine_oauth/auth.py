@@ -164,9 +164,7 @@ class RedmineProvider(OAuthProxy):
         scope_str = idp_tokens.get("scope", "")
         if access_token and scope_str:
             self._scope_store[access_token] = scope_str.split()
-            logger.debug(
-                "Captured scopes for token …%s: %s", access_token[-6:], scope_str
-            )
+            logger.debug("Captured scopes: %s", scope_str)
         return None  # Don't embed extra claims in the FastMCP JWT
 
     async def load_refresh_token(
