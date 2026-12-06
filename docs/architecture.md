@@ -153,6 +153,8 @@ async def search_issues(query: str) -> str: ...
 | `MCP_BASE_URL` | No | `http://localhost:MCP_PORT` | Public-facing URL for OAuth redirects |
 | `MCP_JWT_SIGNING_KEY` | No | _(derived from `REDMINE_CLIENT_SECRET`)_ | Key material for the JWT signing key and the login store's key and folder; at least 32 characters (see Token Storage) |
 
+The Docker image also sets `FASTMCP_CHECK_FOR_UPDATES=off`, so FastMCP's start banner makes no call to PyPI to look for a newer release.
+
 ---
 
 ## Redmine OAuth App Registration

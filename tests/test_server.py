@@ -16,6 +16,7 @@ import fastmcp
 import pytest
 from fastmcp.server.auth import AccessToken
 from fastmcp.utilities.tests import asgi_server
+from fastmcp.utilities.version_check import check_for_newer_version
 
 from mcp_redmine_oauth.auth import RedmineProvider
 from mcp_redmine_oauth.scopes import VIEW_ISSUES
@@ -260,3 +261,14 @@ def test_without_signing_key_a_new_client_secret_changes_the_store_folder(
     _start_server(monkeypatch, "new-secret", None)
 
     assert len(list(store_parent.iterdir())) == 2
+
+
+def test_update_check_off_makes_no_pypi_call(monkeypatch):
+    """The Docker image sets FASTMCP_CHECK_FOR_UPDATES=off: the start banner asks PyPI nothing."""
+    monkeypatch.setenv("FASTMCP_CHECK_FOR_UPDATES", "off")
+    monkeypatch.setattr(fastmcp, "settings", fastmcp.settings.__class__())
+
+    with patch("fastmcp.utilities.version_check.get_latest_version") as fetch:
+        assert check_for_newer_version() is None
+
+    fetch.assert_not_called()

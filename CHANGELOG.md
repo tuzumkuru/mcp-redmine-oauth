@@ -22,6 +22,7 @@ above it. The CHANGELOG update belongs in the **same commit** as the version bum
 - Require `fastmcp>=4.2.7` (DR-005). The server also answers the sessionless MCP protocol version 2026-07-28, and still answers the handshake versions up to 2025-11-25, so clients on earlier versions keep working.
 - A refresh token presented again more than 60 seconds after it was replaced ends that login.
 - A silent token refresh records the scopes Redmine returns for the new token, as a client refresh already did.
+- The Docker image turns off FastMCP's update check (`FASTMCP_CHECK_FOR_UPDATES=off`), so the server no longer calls PyPI when it starts.
 
 ### Fixed
 

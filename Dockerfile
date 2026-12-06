@@ -11,9 +11,13 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # Runtime image
 FROM python:3.12-slim
 
+# No FastMCP update check at start: the start banner would otherwise ask PyPI
+# for a newer release, and a production server makes no outside calls it does
+# not need.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    FASTMCP_HOME=/data/fastmcp
+    FASTMCP_HOME=/data/fastmcp \
+    FASTMCP_CHECK_FOR_UPDATES=off
 
 WORKDIR /app
 

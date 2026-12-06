@@ -89,6 +89,8 @@ Set `MCP_HOST_PORT` in `.env` to change the host-side port (default `8000`).
 
 Logins are kept in an encrypted store on the `fastmcp-data` volume, so restarting or recreating the container does not log users out. Changing `MCP_BASE_URL` does, because the tokens depend on it. Changing `REDMINE_CLIENT_SECRET` does too, unless `MCP_JWT_SIGNING_KEY` is set: the store's keys are then derived from that setting instead of the client secret.
 
+The image sets `FASTMCP_CHECK_FOR_UPDATES=off`, so the server does not ask PyPI for a newer FastMCP when it starts.
+
 ## Environment Variables
 
 | Variable | Required | Default | Description |
