@@ -85,9 +85,9 @@ Tools and resources retrieve the current session's Redmine token via FastMCP's `
 
 ## Token Storage
 
-The server uses FastMCP's default store: `OAuthProxy` keeps client registrations, Redmine tokens and its own token records in encrypted files under `$FASTMCP_HOME/oauth-proxy/<key fingerprint>/`. The JWT signing key, the encryption key and the folder name are derived from `REDMINE_CLIENT_SECRET`.
+The server uses FastMCP's default store: `OAuthProxy` keeps client registrations, Redmine tokens and its own token records in encrypted files under `$FASTMCP_HOME/oauth-proxy/<key fingerprint>/`. The JWT signing key, the encryption key and the folder name are derived from `MCP_JWT_SIGNING_KEY` when it is set, and from `REDMINE_CLIENT_SECRET` when it is not. `server.py` passes the setting to `RedmineProvider` as `jwt_signing_key` and refuses to start with one shorter than 32 characters.
 
-The Docker image sets `FASTMCP_HOME=/data/fastmcp`, and `docker-compose.yml` mounts a named volume there, so logins survive a container recreate as long as `REDMINE_CLIENT_SECRET` and `MCP_BASE_URL` stay the same (RISK-002). Outside Docker, `FASTMCP_HOME` defaults to the user data folder, `~/.local/share/fastmcp` on Linux.
+The Docker image sets `FASTMCP_HOME=/data/fastmcp`, and `docker-compose.yml` mounts a named volume there, so logins survive a container recreate as long as the key material (`MCP_JWT_SIGNING_KEY`, or `REDMINE_CLIENT_SECRET` without it) and `MCP_BASE_URL` stay the same (RISK-002). Outside Docker, `FASTMCP_HOME` defaults to the user data folder, `~/.local/share/fastmcp` on Linux.
 
 The granted scopes are kept in memory and are lost on restart (RISK-001).
 
@@ -151,6 +151,7 @@ async def search_issues(query: str) -> str: ...
 | `MCP_HOST` | No | `0.0.0.0` | FastMCP bind host |
 | `MCP_PORT` | No | `8000` | FastMCP bind port |
 | `MCP_BASE_URL` | No | `http://localhost:MCP_PORT` | Public-facing URL for OAuth redirects |
+| `MCP_JWT_SIGNING_KEY` | No | _(derived from `REDMINE_CLIENT_SECRET`)_ | Key material for the JWT signing key and the login store's key and folder; at least 32 characters (see Token Storage) |
 
 ---
 

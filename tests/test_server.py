@@ -1,4 +1,5 @@
-"""Tests for the server as a whole: what it registers and which MCP protocol versions it serves.
+"""Tests for the server as a whole: what it registers, which MCP protocol versions it
+serves, and how it uses the login signing key setting.
 
 The HTTP app runs in-process (FastMCP's asgi_server, no socket). The provider's token
 check is stubbed, so no Redmine is needed.
@@ -8,12 +9,15 @@ from __future__ import annotations
 
 import importlib
 import json
+import sys
 from unittest.mock import patch
 
+import fastmcp
 import pytest
 from fastmcp.server.auth import AccessToken
 from fastmcp.utilities.tests import asgi_server
 
+from mcp_redmine_oauth.auth import RedmineProvider
 from mcp_redmine_oauth.scopes import VIEW_ISSUES
 
 TOOLS = {
@@ -71,6 +75,7 @@ def server():
         mp.setenv("REDMINE_CLIENT_SECRET", "csec")
         mp.setenv("MCP_BASE_URL", "http://127.0.0.1")
         mp.delenv("REDMINE_SCOPES", raising=False)
+        mp.delenv("MCP_JWT_SIGNING_KEY", raising=False)
         return importlib.import_module("mcp_redmine_oauth.server")
 
 
@@ -183,3 +188,75 @@ async def test_sessionless_client_gets_2026_07_28_and_calls_a_tool(logged_in):
     assert version == SESSIONLESS_VERSION
     assert session_id is None
     assert "https://redmine.example.com/projects/demo/issues/new?" in result.content[0].text
+
+
+# --- Login signing key ---
+
+SIGNING_KEY = "test-signing-key-0123456789abcdefghij"  # 37 characters
+SHORT_SIGNING_KEY = "test-signing-key-0123456789abcd"  # 31 characters
+
+
+@pytest.fixture()
+def store_parent(tmp_path, monkeypatch):
+    """Point FastMCP at an empty home; return the folder that holds its store folders."""
+    monkeypatch.setattr(fastmcp.settings, "home", tmp_path)
+    return tmp_path / "oauth-proxy"
+
+
+def _start_server(monkeypatch, client_secret: str, signing_key: str | None):
+    """Import server.py afresh, as a start with these settings would; sys.modules is restored."""
+    monkeypatch.setenv("REDMINE_URL", "https://redmine.example.com")
+    monkeypatch.setenv("REDMINE_CLIENT_ID", "cid")
+    monkeypatch.setenv("REDMINE_CLIENT_SECRET", client_secret)
+    monkeypatch.setenv("MCP_BASE_URL", "http://127.0.0.1")
+    monkeypatch.delenv("REDMINE_SCOPES", raising=False)
+    if signing_key is None:
+        monkeypatch.delenv("MCP_JWT_SIGNING_KEY", raising=False)
+    else:
+        monkeypatch.setenv("MCP_JWT_SIGNING_KEY", signing_key)
+    monkeypatch.delitem(sys.modules, "mcp_redmine_oauth.server", raising=False)
+    with patch("dotenv.load_dotenv"):
+        return importlib.import_module("mcp_redmine_oauth.server")
+
+
+def _provider_kwargs(monkeypatch, signing_key: str | None) -> dict:
+    with patch("mcp_redmine_oauth.auth.RedmineProvider", wraps=RedmineProvider) as provider:
+        _start_server(monkeypatch, "csec", signing_key)
+    return provider.call_args.kwargs
+
+
+def test_signing_key_is_passed_to_the_provider(store_parent, monkeypatch):
+    assert _provider_kwargs(monkeypatch, SIGNING_KEY)["jwt_signing_key"] == SIGNING_KEY
+
+
+@pytest.mark.parametrize("signing_key", [None, ""], ids=["unset", "empty"])
+def test_unset_or_empty_signing_key_leaves_the_provider_default(
+    store_parent, monkeypatch, signing_key
+):
+    assert _provider_kwargs(monkeypatch, signing_key)["jwt_signing_key"] is None
+
+
+def test_short_signing_key_stops_the_server_without_showing_it(store_parent, monkeypatch):
+    with pytest.raises(SystemExit) as stop:
+        _start_server(monkeypatch, "csec", SHORT_SIGNING_KEY)
+
+    message = str(stop.value)
+    assert "MCP_JWT_SIGNING_KEY" in message and "32 characters" in message
+    assert SHORT_SIGNING_KEY not in message
+
+
+def test_with_signing_key_a_new_client_secret_keeps_the_store_folder(store_parent, monkeypatch):
+    _start_server(monkeypatch, "old-secret", SIGNING_KEY)
+    _start_server(monkeypatch, "new-secret", SIGNING_KEY)
+
+    assert len(list(store_parent.iterdir())) == 1
+
+
+def test_without_signing_key_a_new_client_secret_changes_the_store_folder(
+    store_parent, monkeypatch
+):
+    """Today's behaviour when the setting is unset, as FastMCP 4.2.7 derives the folder."""
+    _start_server(monkeypatch, "old-secret", None)
+    _start_server(monkeypatch, "new-secret", None)
+
+    assert len(list(store_parent.iterdir())) == 2

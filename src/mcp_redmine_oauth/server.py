@@ -33,6 +33,18 @@ MCP_BASE_URL = os.environ.get("MCP_BASE_URL", f"http://localhost:{MCP_PORT}")
 # Redmine URL as users reach it in a browser, for draft links (defaults to REDMINE_URL)
 REDMINE_PUBLIC_URL = os.environ.get("REDMINE_PUBLIC_URL", REDMINE_URL)
 
+# Key FastMCP signs its tokens with and derives the login store's key and folder from.
+# When unset, FastMCP derives them from REDMINE_CLIENT_SECRET, so a new client secret
+# logs every user out.
+MIN_JWT_SIGNING_KEY_LENGTH = 32
+MCP_JWT_SIGNING_KEY = os.environ.get("MCP_JWT_SIGNING_KEY") or None
+if MCP_JWT_SIGNING_KEY and len(MCP_JWT_SIGNING_KEY) < MIN_JWT_SIGNING_KEY_LENGTH:
+    # The message must never contain the key itself.
+    raise SystemExit(
+        f"MCP_JWT_SIGNING_KEY is shorter than {MIN_JWT_SIGNING_KEY_LENGTH} characters. "
+        "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(32))\""
+    )
+
 # FastMCP server (auth added after tool registration so scopes can be auto-collected)
 mcp = FastMCP(
     name="Redmine FastMCP Server with OAuth",
@@ -61,6 +73,7 @@ auth = RedmineProvider(
     client_secret=REDMINE_CLIENT_SECRET,
     base_url=MCP_BASE_URL,
     scopes=get_effective_scopes(),
+    jwt_signing_key=MCP_JWT_SIGNING_KEY,
 )
 mcp.auth = auth
 

@@ -87,7 +87,7 @@ The container reads configuration from `.env`. Make sure `MCP_BASE_URL` is set t
 
 Set `MCP_HOST_PORT` in `.env` to change the host-side port (default `8000`).
 
-Logins are kept in an encrypted store on the `fastmcp-data` volume, so restarting or recreating the container does not log users out. Changing `REDMINE_CLIENT_SECRET` or `MCP_BASE_URL` does, because the store's keys and the tokens depend on them.
+Logins are kept in an encrypted store on the `fastmcp-data` volume, so restarting or recreating the container does not log users out. Changing `MCP_BASE_URL` does, because the tokens depend on it. Changing `REDMINE_CLIENT_SECRET` does too, unless `MCP_JWT_SIGNING_KEY` is set: the store's keys are then derived from that setting instead of the client secret.
 
 ## Environment Variables
 
@@ -100,6 +100,7 @@ Logins are kept in an encrypted store on the `fastmcp-data` volume, so restartin
 | `MCP_HOST` | No | `0.0.0.0` | Bind host |
 | `MCP_PORT` | No | `8000` | Bind port |
 | `MCP_BASE_URL` | No | `http://localhost:MCP_PORT` | Public-facing URL used for OAuth redirects |
+| `MCP_JWT_SIGNING_KEY` | No | _(derived from `REDMINE_CLIENT_SECRET`)_ | Key that signs the server's tokens and encrypts its login store, at least 32 characters; the server does not start with a shorter one. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Setting it on a running deployment logs everyone out once; never change it afterwards |
 | `REDMINE_PUBLIC_URL` | No | `REDMINE_URL` | Redmine URL as users open it in a browser, used in draft links. Set it when the server reaches Redmine at an internal address |
 
 ## Available Tools & Resources

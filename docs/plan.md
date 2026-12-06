@@ -10,8 +10,8 @@ Open work is in the backlog, by priority: Next, Soon and Someday. The maintainer
 
 - [x] **FastMCP:** move to 4.x and the sessionless MCP protocol
 - [x] **Login:** accept a just-rotated refresh token again for about 60 seconds, so a refresh whose answer the client lost does not log the user out
-- [-] **Login:** keep FastMCP's encrypted login store on a volume, so a restart does not log users out (RISK-002)
-- [ ] **Login:** our own `jwt_signing_key` setting, so a new Redmine client secret does not log users out
+- [x] **Login:** keep FastMCP's encrypted login store on a volume, so a restart does not log users out (RISK-002)
+- [-] **Login:** our own `jwt_signing_key` setting, so a new Redmine client secret does not log users out
 - [ ] **Reliability:** turn off FastMCP's update check at start (`FASTMCP_CHECK_FOR_UPDATES=off`)
 
 ## Backlog

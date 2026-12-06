@@ -5,7 +5,7 @@ One row per risk, plus a section where a risk needs detail. Scoring: likelihood 
 | ID | Title | Likelihood | Impact | Score | Mitigation | Status |
 |----|-------|------------|--------|-------|------------|--------|
 | RISK-001 | Server treats a user as having every scope after a restart | H | M | high | Keep scopes in the FastMCP token | open |
-| RISK-002 | Recreating the container logs every user out | H | M | high | Login store on a volume; keep `REDMINE_CLIENT_SECRET` and `MCP_BASE_URL` unchanged | open |
+| RISK-002 | Recreating the container logs every user out | H | M | high | Login store on a volume; set `MCP_JWT_SIGNING_KEY` so the store does not depend on `REDMINE_CLIENT_SECRET`; keep that key and `MCP_BASE_URL` unchanged | open |
 | RISK-003 | Consent screen is off, so the confused-deputy protection is off | M | H | high | Decide the consent setting | open |
 | RISK-004 | Per-session tool hiding will not work on the sessionless MCP protocol | M | M | medium | Use per-tool scope checks, not session state | open |
 | RISK-005 | Clients whose metadata lists a fixed loopback port (e.g. GitHub Copilot CLI) cannot log in | M | L | low | Watch; `enable_cimd=False` if needed | monitoring |
@@ -16,6 +16,6 @@ One row per risk, plus a section where a risk needs detail. Scoring: likelihood 
 
 ## RISK-002 — Logins lost on container recreate
 
-The server passes no `client_storage` to `OAuthProxy`, so FastMCP keeps every client registration and token in an encrypted file store under `$FASTMCP_HOME/oauth-proxy/<key fingerprint>/`. Without a volume on that folder, a recreated container forgets every client and token. There is no separate signing key setting: the JWT signing key, the store's encryption key and the folder name are all derived from `REDMINE_CLIENT_SECRET`.
+The server passes no `client_storage` to `OAuthProxy`, so FastMCP keeps every client registration and token in an encrypted file store under `$FASTMCP_HOME/oauth-proxy/<key fingerprint>/`. Without a volume on that folder, a recreated container forgets every client and token. The JWT signing key, the store's encryption key and the folder name are all derived from one value: `MCP_JWT_SIGNING_KEY` when it is set, otherwise `REDMINE_CLIENT_SECRET`.
 
-Mitigation: the image sets `FASTMCP_HOME=/data/fastmcp` and the compose file mounts a named volume there, so logins survive a restart or recreate. Changing `REDMINE_CLIENT_SECRET` still logs everyone out, because the keys and the folder change. Changing `MCP_BASE_URL` or the `/mcp` path does too, because issued tokens carry the old issuer and audience.
+Mitigation: the image sets `FASTMCP_HOME=/data/fastmcp` and the compose file mounts a named volume there, so logins survive a restart or recreate. With `MCP_JWT_SIGNING_KEY` set, a new `REDMINE_CLIENT_SECRET` keeps the keys and the folder; without it, a new client secret still logs everyone out. Setting the key for the first time, or changing it, logs everyone out once. Changing `MCP_BASE_URL` or the `/mcp` path does too, because issued tokens carry the old issuer and audience. Whether the Redmine refresh tokens in the store still work after the Redmine client secret is replaced is not tested.
