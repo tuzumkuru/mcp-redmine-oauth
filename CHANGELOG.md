@@ -15,6 +15,14 @@ above it. The CHANGELOG update belongs in the **same commit** as the version bum
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## [0.8.0] — 2026-12-05
+
+### Added
+
 - `MCP_JWT_SIGNING_KEY` setting, optional (RISK-002). When set, the login tokens and FastMCP's encrypted login store take their keys from it instead of `REDMINE_CLIENT_SECRET`, so a new Redmine client secret no longer starts an empty store. It must be at least 32 characters, or the server does not start. Setting it on an existing deployment logs everyone out once; it must never change afterwards. When it is not set, nothing changes.
 
 ### Changed
