@@ -12,7 +12,7 @@ MCP Client (Claude Desktop, MCP Inspector, …)
 ┌─────────────────────────────┐
 │      FastMCP 4 Server       │
 │  OAuthProxy (port 8000)     │──── token exchange ────▶ Redmine OAuth
-│  Token store (in-memory)    │◀─── access token ────────
+│  Token store (encrypted)    │◀─── access token ────────
 │                             │
 │  Tools                      │──── REST API ───────────▶ Redmine API
 └─────────────────────────────┘
@@ -87,6 +87,8 @@ The container reads configuration from `.env`. Make sure `MCP_BASE_URL` is set t
 
 Set `MCP_HOST_PORT` in `.env` to change the host-side port (default `8000`).
 
+Logins are kept in an encrypted store on the `fastmcp-data` volume, so restarting or recreating the container does not log users out. Changing `REDMINE_CLIENT_SECRET` or `MCP_BASE_URL` does, because the store's keys and the tokens depend on them.
+
 ## Environment Variables
 
 | Variable | Required | Default | Description |
@@ -129,7 +131,7 @@ Set `MCP_HOST_PORT` in `.env` to change the host-side port (default `8000`).
 | `redmine://enumerations/priorities` | Resource | `view_issues` | Issue priority levels with IDs |
 | `redmine://users/me` | Resource | _(auth only)_ | Current authenticated user profile |
 
-Planned: persistent token storage, dynamic tool disabling by scope, structured logging.
+Planned: dynamic tool disabling by scope, structured logging.
 
 ## Required Redmine Scopes
 

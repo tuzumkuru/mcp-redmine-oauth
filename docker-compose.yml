@@ -7,4 +7,10 @@ services:
       - "${MCP_HOST_PORT:-8000}:8000"
     env_file:
       - .env
+    # FastMCP's encrypted login store (FASTMCP_HOME in the Dockerfile).
+    volumes:
+      - fastmcp-data:/data/fastmcp
     restart: unless-stopped
+
+volumes:
+  fastmcp-data:

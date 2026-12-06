@@ -85,12 +85,11 @@ Tools and resources retrieve the current session's Redmine token via FastMCP's `
 
 ## Token Storage
 
-`OAuthProxy` requires a backend to store encrypted Redmine tokens.
+The server uses FastMCP's default store: `OAuthProxy` keeps client registrations, Redmine tokens and its own token records in encrypted files under `$FASTMCP_HOME/oauth-proxy/<key fingerprint>/`. The JWT signing key, the encryption key and the folder name are derived from `REDMINE_CLIENT_SECRET`.
 
-| Phase | Backend |
-|---|---|
-| Development | In-memory (default, lost on restart) |
-| Production | SQLite or Redis (configured via env var) |
+The Docker image sets `FASTMCP_HOME=/data/fastmcp`, and `docker-compose.yml` mounts a named volume there, so logins survive a container recreate as long as `REDMINE_CLIENT_SECRET` and `MCP_BASE_URL` stay the same (RISK-002). Outside Docker, `FASTMCP_HOME` defaults to the user data folder, `~/.local/share/fastmcp` on Linux.
+
+The granted scopes are kept in memory and are lost on restart (RISK-001).
 
 ---
 

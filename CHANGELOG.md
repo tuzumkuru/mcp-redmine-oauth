@@ -26,6 +26,7 @@ above it. The CHANGELOG update belongs in the **same commit** as the version bum
 - An authorization code or refresh token could be redeemed twice by concurrent requests (FastMCP advisory GHSA-78c8-3jhx-5mg7).
 - A client that lost the answer to a token refresh was logged out. For 60 seconds after a refresh, the same client gets the same new tokens again for the old refresh token, and concurrent refreshes with one token all get the answer of the first.
 - The debug log no longer shows the last characters of a Redmine access token.
+- Recreating the Docker container logged every user out (RISK-002). The image now keeps FastMCP's encrypted login store in `/data/fastmcp` (`FASTMCP_HOME`), and `docker-compose.yml` mounts the `fastmcp-data` volume there. A deployment with its own compose file needs a volume on `/data/fastmcp`.
 
 ## [0.7.0] — 2026-11-14
 
