@@ -43,6 +43,7 @@ Open work is in the backlog, by priority: Next, Soon and Someday. The maintainer
 - **Reliability:** check settings at startup and stop with a clear message
 - **Reliability:** `/health` route and Docker `HEALTHCHECK`
 - **Reliability:** log requests, OAuth events and Redmine errors, without tokens or bodies
+- **Reliability:** log the client's real IP behind a reverse proxy: trust `X-Forwarded-For` only from configured proxy addresses
 - **Reliability:** tool errors set the MCP error flag; handle 401, 4xx, 5xx and network errors
 - **Reliability:** escape IDs and page titles in URLs; reuse one HTTP client
 - **MCP quality:** tool annotations on every tool, with a test
