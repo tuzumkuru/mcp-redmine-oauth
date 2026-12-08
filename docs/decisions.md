@@ -9,6 +9,7 @@ One row per decision, plus a section with **Context**, **Options**, **Decision**
 | DR-003 | How writes reach Redmine | decided | Link tools that open a prefilled Redmine form; write tools stay, shown only when the token holds the write scopes |
 | DR-004 | How changes are tested | decided | Every change is tested in CI, including against a real Redmine (6.1 and 7.0), before release |
 | DR-005 | Move to FastMCP 4.x | decided | `fastmcp>=4.2.7,<5`; replaces DR-001 |
+| DR-006 | Refresh answers the client never stored | decided | A replaced refresh token works until the client uses the new one, at most 7 days; a late repeat gets a fresh token pair |
 
 ---
 
@@ -102,3 +103,46 @@ One row per decision, plus a section with **Context**, **Options**, **Decision**
 - `_extract_upstream_claims` also runs on the silent refresh, so RISK-001 narrows to restarts.
 - A login store on a volume survives later FastMCP upgrades, since its format and keys did not change.
 - DR-001 is superseded.
+
+## DR-006 — Refresh answers the client never stored
+
+**Context.** A client sends a refresh. The server replaces the refresh token and answers, but the client never stores the answer, for example because the machine enters standby during the request. Later the client sends the old refresh token again. Since v0.8.0, `RedmineProvider` gives the same answer again for 60 seconds. After that, FastMCP's `load_refresh_token` calls `_end_grant_on_refresh_reuse`, which ends the grant, and the user must log in again. A machine in standby may wake for a few seconds once an hour, so the repeat can come an hour later. Claude Code issue [#113094](https://github.com/anthropics/claude-code/issues/113094) describes the same sequence on macOS.
+
+[RFC 9700 § 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2) requires public clients' refresh tokens to be rotated or sender-constrained. With rotation, a party that presents an invalidated refresh token "will inform the authorization server of the breach", and the server "will revoke the active refresh token". The [MCP specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations) requires rotation for public clients and says access tokens SHOULD be short-lived. Neither says when the previous token must stop working. Practice differs:
+
+- Cloudflare's `workers-oauth-provider`, used by Cloudflare's and Sentry's remote MCP servers: "The immediately previous token remains valid until its replacement is first used, allowing a client to retry after losing a refresh response" ([docs](https://github.com/cloudflare/workers-oauth-provider/blob/main/docs/authorization-server.md)). A repeat with the previous token gets a fresh pair ([source](https://github.com/cloudflare/workers-oauth-provider/blob/main/src/oauth-provider.ts)).
+- Doorkeeper, the OAuth provider in Redmine, can keep the old token until "one of the new tokens is first used", and also issues a fresh pair on a repeat ([source](https://github.com/doorkeeper-gem/doorkeeper/blob/main/lib/doorkeeper/oauth/refresh_token_request.rb)).
+- Shopify: "an app can retry its previously stored refresh token until it starts using the replacement refresh token", for at most 30 days ([changelog](https://shopify.dev/changelog/more-resilient-refreshes-for-expiring-offline-access-tokens)).
+- Okta allows a grace period of 0 through 60 seconds ([guide](https://developer.okta.com/docs/guides/refresh-tokens/main/)).
+
+FastMCP 4.2.7 has no setting for this. FastMCP issue [#4901](https://github.com/PrefectHQ/fastmcp/issues/4901), which asks for a grace period, is open.
+
+**Options**
+
+| Option | For | Against |
+|--------|-----|---------|
+| Keep the 60-second window | No change | A repeat after 60 seconds still logs the user out |
+| A longer fixed window (hours or a day) | One constant changes | No fixed window covers every sleep; the old token keeps working after the client has used the new one |
+| Old token works until the new refresh token is used, at most 7 days; a late repeat gets a fresh pair | Covers a repeat of any delay up to the cap; the access token is always fresh; a skipped token presented later still ends the grant | Redmine is called on each late repeat; a client session that did store the skipped token is logged out when it uses it |
+| As above, but a late repeat gets the stored answer again | No Redmine call; a session that did store the answer is not harmed | The stored access token may have expired; two parties with the same refresh token each get a copy and stay in step, so reuse is caught only when one falls two refreshes behind |
+| Longer FastMCP access tokens (`fastmcp_access_token_expiry_seconds`) | Fewer client refreshes, so fewer lost answers; one setting | Does not remove the fault; departs from the MCP SHOULD on short-lived access tokens |
+
+**Decision.** Decided by the maintainer on 2026-12-07:
+
+- A replaced refresh token keeps working until the client first presents the newest refresh token issued for it, and at most 7 days after the refresh. After that, it goes to FastMCP, which ends the grant (RFC 9700 § 4.14.2).
+- A repeat within 60 seconds of the refresh gets the stored answer, as today. This covers concurrent refreshes, where a fresh pair would skip the token the other request has just received.
+- A later repeat gets a fresh pair. FastMCP cannot refresh with the old token itself: on rotation, `exchange_refresh_token` deletes the old token's JTI mapping and refresh token record, and checks both on the next refresh. Issuing tokens directly would need FastMCP's private stores. Instead, the newest refresh token from the stored answer is passed to `super().load_refresh_token` and `super().exchange_refresh_token`. Both are public, and FastMCP then records that token as rotated, so a later use of it ends the grant. This needs no private API.
+- The state stays in process memory. Keeping it in FastMCP's encrypted store needs either the private `_client_storage` or a copy of FastMCP's store setup passed in as `client_storage`, and FastMCP never cleans up a store passed in. It would also put live tokens on disk, where FastMCP keeps only hashes of its own refresh tokens. A restart matters only when it falls between a lost answer and the repeat.
+- Longer access tokens are not part of this decision.
+
+**Consequences.**
+
+- `RecentRefreshes` keeps one entry per refresh until its newest refresh token is used or 7 days pass. An entry holds two signed tokens and a few fields, a few kilobytes, so memory stays small.
+- A restart loses the entries. A client whose answer was lost before a restart is logged out at its repeat, as today.
+- The server must run as one replica. A second replica would not see the entries, and its FastMCP would end the grant.
+- Only `load_refresh_token` and `exchange_refresh_token` are overridden, as now. `load_refresh_token` also closes an entry when its newest refresh token arrives. `load_access_token` is not overridden, because only the new refresh token ends the window. `REFRESH_RETRY_WINDOW_SECONDS` and its comment change.
+- Tests: a repeat after an hour gets a fresh pair with one Redmine call; a repeat within 60 seconds gets the stored answer; the old token after the new one was used ends the grant; a skipped token presented later ends the grant; two lost answers in a row; a repeat after 7 days; concurrent repeats; a repeat racing the new refresh token; another client's token; pruning. A manual test with Claude Code and a machine in standby.
+- Security cost: while the real client has not yet used its new refresh token, a thief with the old token gets a pair. The real client's token is then skipped, and its next use ends the grant, so the theft is caught one step later. The cap limits how long the old token works.
+- A client session that stored the answer while another session sent the old token late is logged out when it uses the skipped token. Cloudflare's library rejects such a token too.
+- DR-005's consequence about the 60-second fix and the refresh paragraph in `docs/architecture.md` change with the code.
+- Claude Code has open issues of its own in which sessions send a spent refresh token, such as [#114250](https://github.com/anthropics/claude-code/issues/114250), seen against Cloudflare's library. This removes the server's part, so not every logout goes away.

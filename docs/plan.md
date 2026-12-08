@@ -6,13 +6,11 @@ Open work is in the backlog, by priority: Next, Soon and Someday. The maintainer
 
 ## Current sprint
 
-**S-01:** stop sign-in drops and move to FastMCP 4.x. Ends with a release.
+**S-02:** stop logouts when a refresh answer is lost. Ends with a release.
 
-- [x] **FastMCP:** move to 4.x and the sessionless MCP protocol
-- [x] **Login:** accept a just-rotated refresh token again for about 60 seconds, so a refresh whose answer the client lost does not log the user out
-- [x] **Login:** keep FastMCP's encrypted login store on a volume, so a restart does not log users out (RISK-002)
-- [x] **Login:** our own `jwt_signing_key` setting, so a new Redmine client secret does not log users out
-- [x] **Reliability:** turn off FastMCP's update check at start (`FASTMCP_CHECK_FOR_UPDATES=off`)
+- [x] **Login:** decide DR-006, how long a replaced refresh token keeps working
+- [ ] **Login:** implement DR-006 in `RedmineProvider`, with tests
+- [ ] **Docs:** update `docs/architecture.md`, DR-005 and `CHANGELOG.md`
 
 ## Backlog
 
