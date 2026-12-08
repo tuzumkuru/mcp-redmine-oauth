@@ -19,6 +19,10 @@ above it. The CHANGELOG update belongs in the **same commit** as the version bum
 
 ### Fixed
 
+## [0.8.1] — 2026-12-07
+
+### Fixed
+
 - A client that lost the answer to a token refresh and sent the old refresh token again more than 60 seconds later was logged out, for example after the machine woke from standby (DR-006). The old refresh token now keeps working until the client presents the newest refresh token issued for it, and at most 7 days after the refresh. A repeat within 60 seconds still gets the same answer; a later repeat gets new tokens. After that, the old refresh token ends the login, as before.
 
 ## [0.8.0] — 2026-12-05
