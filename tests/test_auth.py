@@ -1,4 +1,4 @@
-"""Unit tests for RedmineProvider scope capture and RedmineTokenVerifier."""
+"""Unit tests for RedmineProvider (scope capture, login, refresh) and RedmineTokenVerifier."""
 
 from __future__ import annotations
 
@@ -15,9 +15,17 @@ from fastmcp import FastMCP
 from fastmcp.server.auth.oauth_proxy import proxy as oauth_proxy_module
 from fastmcp.utilities.tests import asgi_server
 from key_value.aio.stores.memory import MemoryStore
+from mcp.server.auth.provider import RefreshToken, TokenError
+from mcp.shared.auth import OAuthToken
 
 from mcp_redmine_oauth import auth as auth_module
-from mcp_redmine_oauth.auth import REFRESH_RETRY_WINDOW_SECONDS, RedmineProvider, RedmineTokenVerifier
+from mcp_redmine_oauth.auth import (
+    REPLACED_REFRESH_TOKEN_MAX_AGE_SECONDS,
+    SAME_ANSWER_SECONDS,
+    RecentRefreshes,
+    RedmineProvider,
+    RedmineTokenVerifier,
+)
 from mcp_redmine_oauth.scopes import VIEW_ISSUES, get_registered_scopes
 
 
@@ -118,7 +126,9 @@ class FakeRedmine:
         self.issued = 0
         self.valid_access_tokens: set[str] = set()
         self.refreshed_with: list[str | None] = []
+        self.refresh_scopes_asked: list[str | None] = []
         self.refresh_delay_seconds = 0.0
+        self.refresh_started = asyncio.Event()
 
     def _token_response(self) -> dict:
         self.issued += 1
@@ -135,8 +145,12 @@ class FakeRedmine:
     async def fetch_token(self, url: str, **params) -> dict:
         return self._token_response()
 
-    async def refresh_token(self, url: str, *, refresh_token: str | None = None, **params) -> dict:
+    async def refresh_token(
+        self, url: str, *, refresh_token: str | None = None, scope: str | None = None, **params
+    ) -> dict:
         self.refreshed_with.append(refresh_token)
+        self.refresh_scopes_asked.append(scope)
+        self.refresh_started.set()
         await asyncio.sleep(self.refresh_delay_seconds)
         return self._token_response()
 
@@ -225,11 +239,13 @@ async def _log_in(http) -> tuple[str, dict]:
     return client_id, tokens.json()
 
 
-async def _client_refresh(http, client_id: str, refresh_token: str) -> httpx.Response:
-    return await http.post(
-        "/token",
-        data={"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": client_id},
-    )
+async def _client_refresh(
+    http, client_id: str, refresh_token: str, scope: str | None = None
+) -> httpx.Response:
+    data = {"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": client_id}
+    if scope is not None:
+        data["scope"] = scope
+    return await http.post("/token", data=data)
 
 
 def _expire_redmine_token(redmine: FakeRedmine, access_token: str, monkeypatch) -> None:
@@ -240,12 +256,32 @@ def _expire_redmine_token(redmine: FakeRedmine, access_token: str, monkeypatch) 
     monkeypatch.setattr(oauth_proxy_module, "time", clock)
 
 
-def _move_clocks_past_the_retry_window(monkeypatch) -> None:
-    """Move RedmineProvider's clock and OAuthProxy's clock past the retry window."""
-    seconds = REFRESH_RETRY_WINDOW_SECONDS + 1
-    later, later_monotonic = time.time() + seconds, time.monotonic() + seconds
-    monkeypatch.setattr(oauth_proxy_module, "time", SimpleNamespace(time=lambda: later, monotonic=time.monotonic))
-    monkeypatch.setattr(auth_module, "time", SimpleNamespace(time=time.time, monotonic=lambda: later_monotonic))
+class Clocks:
+    """RedmineProvider's clock and OAuthProxy's clock, moved forward together."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.offset_seconds = 0.0
+        monkeypatch.setattr(
+            oauth_proxy_module,
+            "time",
+            SimpleNamespace(time=lambda: time.time() + self.offset_seconds, monotonic=time.monotonic),
+        )
+        monkeypatch.setattr(
+            auth_module,
+            "time",
+            SimpleNamespace(time=time.time, monotonic=lambda: time.monotonic() + self.offset_seconds),
+        )
+
+    def advance(self, seconds: float) -> None:
+        self.offset_seconds += seconds
+
+
+@pytest.fixture()
+def clocks(monkeypatch):
+    return Clocks(monkeypatch)
+
+
+AN_HOUR = 3600
 
 
 @pytest.mark.asyncio
@@ -319,7 +355,7 @@ async def test_silent_refresh_captures_the_scopes_redmine_granted(mcp, provider,
     assert access.scopes == [VIEW_ISSUES]
 
 
-# --- A refresh token replaced within the retry window ---
+# --- A refresh token replaced by a refresh (DR-006) ---
 
 
 @pytest.mark.asyncio
@@ -339,29 +375,314 @@ async def test_concurrent_refreshes_with_one_token_get_the_same_tokens_and_call_
 
 
 @pytest.mark.asyncio
-async def test_retry_within_the_window_gets_the_same_tokens_and_they_work(mcp, provider, redmine):
+async def test_repeat_within_60_seconds_gets_the_same_tokens_and_they_work(mcp, provider, redmine, clocks):
     async with asgi_server(mcp) as running, running.http_client() as http:
         client_id, tokens = await _log_in(http)
         lost = await _client_refresh(http, client_id, tokens["refresh_token"])
-        retry = await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(SAME_ANSWER_SECONDS - 1)
+        repeat = await _client_refresh(http, client_id, tokens["refresh_token"])
 
-    assert retry.status_code == 200, retry.text
-    assert retry.json() == lost.json()
+    assert repeat.status_code == 200, repeat.text
+    assert repeat.json() == lost.json()
     assert redmine.refreshed_with == ["rm-refresh-1"]
-    access = await provider.load_access_token(retry.json()["access_token"])
+    access = await provider.load_access_token(repeat.json()["access_token"])
     assert access.token == "rm-access-2"
 
 
 @pytest.mark.asyncio
-async def test_refresh_token_from_a_retry_works(mcp, redmine):
+async def test_refresh_token_from_a_repeat_within_60_seconds_works(mcp, redmine):
     async with asgi_server(mcp) as running, running.http_client() as http:
         client_id, tokens = await _log_in(http)
         await _client_refresh(http, client_id, tokens["refresh_token"])
-        retry = await _client_refresh(http, client_id, tokens["refresh_token"])
-        after_retry = await _client_refresh(http, client_id, retry.json()["refresh_token"])
+        repeat = await _client_refresh(http, client_id, tokens["refresh_token"])
+        after_repeat = await _client_refresh(http, client_id, repeat.json()["refresh_token"])
 
-    assert after_retry.status_code == 200, after_retry.text
+    assert after_repeat.status_code == 200, after_repeat.text
     assert redmine.refreshed_with == ["rm-refresh-1", "rm-refresh-2"]
+
+
+@pytest.mark.asyncio
+async def test_repeat_an_hour_later_gets_new_tokens_with_one_redmine_call(mcp, provider, redmine, clocks):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        lost = await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        repeat = await _client_refresh(http, client_id, tokens["refresh_token"])
+
+    assert repeat.status_code == 200, repeat.text
+    assert repeat.json()["access_token"] != lost.json()["access_token"]
+    assert repeat.json()["refresh_token"] != lost.json()["refresh_token"]
+    assert redmine.refreshed_with == ["rm-refresh-1", "rm-refresh-2"]
+    access = await provider.load_access_token(repeat.json()["access_token"])
+    assert access.token == "rm-access-3"
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_from_a_late_repeat_works(mcp, redmine, clocks):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        repeat = await _client_refresh(http, client_id, tokens["refresh_token"])
+        after_repeat = await _client_refresh(http, client_id, repeat.json()["refresh_token"])
+
+    assert after_repeat.status_code == 200, after_repeat.text
+    assert redmine.refreshed_with == ["rm-refresh-1", "rm-refresh-2", "rm-refresh-3"]
+
+
+@pytest.mark.asyncio
+async def test_replaced_token_after_the_new_one_was_used_ends_the_login(mcp, provider, clocks):
+    """Once the client has used its new refresh token, FastMCP takes the old one as a replay.
+
+    The old token comes right after the new one was used, inside FastMCP's own 60 s grace
+    for the new one, so only the old token's reuse can end the grant."""
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        first = await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(SAME_ANSWER_SECONDS + 1)
+        second = await _client_refresh(http, client_id, first.json()["refresh_token"])
+        late = await _client_refresh(http, client_id, tokens["refresh_token"])
+
+    assert second.status_code == 200, second.text
+    assert late.json()["error"] == "invalid_grant"
+    assert await provider.load_access_token(second.json()["access_token"]) is None
+
+
+@pytest.mark.asyncio
+async def test_skipped_refresh_token_ends_the_login_at_once(mcp, provider, clocks):
+    """The late repeat refreshed with the lost answer's refresh token, so whoever presents
+    it is not the client, or the client is not alone. Inside FastMCP's own 60 s grace too."""
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        lost = await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        repeat = await _client_refresh(http, client_id, tokens["refresh_token"])
+        skipped = await _client_refresh(http, client_id, lost.json()["refresh_token"])
+
+    assert repeat.status_code == 200, repeat.text
+    assert skipped.json()["error"] == "invalid_grant"
+    assert await provider.load_access_token(repeat.json()["access_token"]) is None
+
+
+@pytest.mark.asyncio
+async def test_skipped_refresh_token_ends_the_login_after_the_repeat_tokens_were_used(mcp, provider, clocks):
+    """Using the repeat's refresh token ends its kept refresh, but not the skipped token's record."""
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        lost = await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        repeat = await _client_refresh(http, client_id, tokens["refresh_token"])
+        after_repeat = await _client_refresh(http, client_id, repeat.json()["refresh_token"])
+        skipped = await _client_refresh(http, client_id, lost.json()["refresh_token"])
+
+    assert after_repeat.status_code == 200, after_repeat.text
+    assert skipped.json()["error"] == "invalid_grant"
+    assert await provider.load_access_token(after_repeat.json()["access_token"]) is None
+
+
+@pytest.mark.asyncio
+async def test_skipped_refresh_token_ends_the_login_on_a_retry_after_a_failed_revocation(
+    mcp, provider, clocks, monkeypatch
+):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        lost = await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        repeat = await _client_refresh(http, client_id, tokens["refresh_token"])
+        client = await provider.get_client(client_id)
+        real_revoke_token = provider.revoke_token
+
+        async def revoke_token_failing_once(token):
+            monkeypatch.setattr(provider, "revoke_token", real_revoke_token)
+            raise RuntimeError("store unavailable")
+
+        monkeypatch.setattr(provider, "revoke_token", revoke_token_failing_once)
+        with pytest.raises(RuntimeError):
+            await provider.load_refresh_token(client, lost.json()["refresh_token"])
+        retry = await provider.load_refresh_token(client, lost.json()["refresh_token"])
+
+    assert retry is None
+    assert await provider.load_access_token(repeat.json()["access_token"]) is None
+
+
+@pytest.mark.asyncio
+async def test_skipped_refresh_token_presented_during_a_second_late_repeat_waits_and_ends_the_login(
+    mcp, provider, redmine, clocks
+):
+    """The skipped token waits for the repeat that holds its refresh's lock, then ends the
+    grant, and nothing is kept for the replaced token."""
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        lost = await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        redmine.refresh_delay_seconds = 0.05
+        redmine.refresh_started.clear()
+        repeating = asyncio.create_task(_client_refresh(http, client_id, tokens["refresh_token"]))
+        await asyncio.wait_for(redmine.refresh_started.wait(), timeout=5)
+        skipped = await _client_refresh(http, client_id, lost.json()["refresh_token"])
+        second_repeat = await repeating
+
+    assert second_repeat.status_code == 200, second_repeat.text
+    assert skipped.json()["error"] == "invalid_grant"
+    assert await provider.load_access_token(second_repeat.json()["access_token"]) is None
+    assert len(provider._recent_refreshes) == 0
+
+
+@pytest.mark.asyncio
+async def test_two_lost_answers_in_a_row_are_both_repeated(mcp, redmine, clocks):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        third = await _client_refresh(http, client_id, tokens["refresh_token"])
+        after_third = await _client_refresh(http, client_id, third.json()["refresh_token"])
+
+    assert third.status_code == 200, third.text
+    assert after_third.status_code == 200, after_third.text
+    assert redmine.refreshed_with == ["rm-refresh-1", "rm-refresh-2", "rm-refresh-3", "rm-refresh-4"]
+
+
+@pytest.mark.asyncio
+async def test_repeat_after_7_days_ends_the_login(mcp, provider, redmine, clocks):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        lost = await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(REPLACED_REFRESH_TOKEN_MAX_AGE_SECONDS + 1)
+        late = await _client_refresh(http, client_id, tokens["refresh_token"])
+
+    assert late.json()["error"] == "invalid_grant"
+    assert redmine.refreshed_with == ["rm-refresh-1"]
+    assert await provider.load_access_token(lost.json()["access_token"]) is None
+
+
+@pytest.mark.asyncio
+async def test_concurrent_late_repeats_get_the_same_tokens_and_call_redmine_once(mcp, redmine, clocks):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        redmine.refresh_delay_seconds = 0.05
+        first, second = await asyncio.gather(
+            _client_refresh(http, client_id, tokens["refresh_token"]),
+            _client_refresh(http, client_id, tokens["refresh_token"]),
+        )
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert first.json() == second.json()
+    assert redmine.refreshed_with == ["rm-refresh-1", "rm-refresh-2"]
+
+
+@pytest.mark.asyncio
+async def test_new_refresh_token_presented_during_a_late_repeat_ends_the_login(mcp, provider, redmine, clocks):
+    """The repeat holds the lock while Redmine answers. The newest refresh token, presented
+    meanwhile, waits for it, is then skipped, and its first presentation ends the grant."""
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        stored = await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        redmine.refresh_delay_seconds = 0.05
+        redmine.refresh_started.clear()
+        repeating = asyncio.create_task(_client_refresh(http, client_id, tokens["refresh_token"]))
+        await asyncio.wait_for(redmine.refresh_started.wait(), timeout=5)
+        newest = await _client_refresh(http, client_id, stored.json()["refresh_token"])
+        repeat = await repeating
+
+    assert repeat.status_code == 200, repeat.text
+    assert newest.json()["error"] == "invalid_grant"
+    assert redmine.refreshed_with == ["rm-refresh-1", "rm-refresh-2"]
+    assert await provider.load_access_token(repeat.json()["access_token"]) is None
+
+
+@pytest.mark.asyncio
+async def test_repeat_that_loses_the_race_with_the_new_refresh_token_ends_the_login(mcp, provider, clocks):
+    """The repeat was accepted, but the client presented the newest refresh token before the
+    repeat got the lock, so the repeat counts as a replay."""
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        stored = await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        client = await provider.get_client(client_id)
+        accepted = await provider.load_refresh_token(client, tokens["refresh_token"])
+        newest = await _client_refresh(http, client_id, stored.json()["refresh_token"])
+        with pytest.raises(TokenError) as rejected:
+            await provider.exchange_refresh_token(client, accepted, accepted.scopes)
+
+    assert newest.status_code == 200, newest.text
+    assert rejected.value.error == "invalid_grant"
+    assert await provider.load_access_token(newest.json()["access_token"]) is None
+
+
+@pytest.mark.asyncio
+async def test_repeat_with_the_scopes_in_another_order_gets_the_same_tokens(mcp, redmine):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        lost = await _client_refresh(http, client_id, tokens["refresh_token"])
+        reordered = " ".join(reversed(LOGIN_SCOPES.split()))
+        repeat = await _client_refresh(http, client_id, tokens["refresh_token"], scope=reordered)
+
+    assert repeat.status_code == 200, repeat.text
+    assert repeat.json() == lost.json()
+    assert redmine.refreshed_with == ["rm-refresh-1"]
+
+
+@pytest.mark.asyncio
+async def test_late_repeat_with_other_scopes_gets_no_tokens_and_the_login_stays(mcp, provider, redmine, clocks):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        lost = await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        narrower = await _client_refresh(http, client_id, tokens["refresh_token"], scope=VIEW_ISSUES)
+        repeat = await _client_refresh(http, client_id, tokens["refresh_token"])
+
+    assert narrower.json()["error"] == "invalid_scope"
+    assert "access_token" not in narrower.json()
+    assert await provider.load_access_token(lost.json()["access_token"]) is not None
+    assert repeat.status_code == 200, repeat.text
+    assert redmine.refreshed_with == ["rm-refresh-1", "rm-refresh-2"]
+
+
+@pytest.mark.asyncio
+async def test_late_repeat_asks_redmine_for_the_scopes_the_newest_refresh_token_holds(mcp, redmine, clocks):
+    """Redmine narrowed the scopes at the refresh; the repeat must not ask for the original ones."""
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        redmine.scope = VIEW_ISSUES
+        await _client_refresh(http, client_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        repeat = await _client_refresh(http, client_id, tokens["refresh_token"])
+
+    assert repeat.status_code == 200, repeat.text
+    assert redmine.refresh_scopes_asked == [LOGIN_SCOPES, VIEW_ISSUES]
+
+
+@pytest.mark.asyncio
+async def test_late_repeat_after_the_grant_was_revoked_gets_no_tokens(mcp, provider, redmine, clocks):
+    """Revoking the newest refresh token directly leaves the kept refresh in place."""
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        lost = await _client_refresh(http, client_id, tokens["refresh_token"])
+        newest = lost.json()["refresh_token"]
+        await provider.revoke_token(RefreshToken(token=newest, client_id=client_id, scopes=[]))
+        clocks.advance(AN_HOUR)
+        late = await _client_refresh(http, client_id, tokens["refresh_token"])
+
+    assert late.json()["error"] == "invalid_grant"
+    assert redmine.refreshed_with == ["rm-refresh-1"]
+
+
+@pytest.mark.asyncio
+async def test_no_lock_is_kept_after_the_refreshes_finish(mcp, provider, redmine):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        client_id, tokens = await _log_in(http)
+        redmine.refresh_delay_seconds = 0.05
+        await asyncio.gather(*(_client_refresh(http, client_id, tokens["refresh_token"]) for _ in range(3)))
+
+    assert provider._recent_refreshes._locks == {}
 
 
 @pytest.mark.asyncio
@@ -379,13 +700,86 @@ async def test_other_client_cannot_use_a_replaced_refresh_token(mcp, redmine):
 
 
 @pytest.mark.asyncio
-async def test_reuse_after_the_window_ends_the_login(mcp, provider, monkeypatch):
-    """After the window, FastMCP takes the reuse as a replay and ends the grant."""
+async def test_other_client_cannot_repeat_a_replaced_refresh_token_later(mcp, redmine, clocks):
     async with asgi_server(mcp) as running, running.http_client() as http:
-        client_id, tokens = await _log_in(http)
-        refreshed = await _client_refresh(http, client_id, tokens["refresh_token"])
-        _move_clocks_past_the_retry_window(monkeypatch)
-        late_retry = await _client_refresh(http, client_id, tokens["refresh_token"])
+        owner_id, tokens = await _log_in(http)
+        other_id, _ = await _log_in(http)
+        await _client_refresh(http, owner_id, tokens["refresh_token"])
+        clocks.advance(AN_HOUR)
+        from_other = await _client_refresh(http, other_id, tokens["refresh_token"])
+        owners_repeat = await _client_refresh(http, owner_id, tokens["refresh_token"])
 
-    assert late_retry.json()["error"] == "invalid_grant"
-    assert await provider.load_access_token(refreshed.json()["access_token"]) is None
+    assert from_other.json()["error"] == "invalid_grant"
+    assert "access_token" not in from_other.json()
+    assert owners_repeat.status_code == 200, owners_repeat.text
+    assert redmine.refreshed_with == ["rm-refresh-1", "rm-refresh-3"]
+
+
+# --- RecentRefreshes ---
+
+
+def _sha256(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _answer(refresh_token: str) -> OAuthToken:
+    return OAuthToken(access_token=f"access-with-{refresh_token}", refresh_token=refresh_token)
+
+
+def test_recent_refreshes_forget_refreshes_and_skipped_tokens_older_than_7_days(clocks):
+    refreshes = RecentRefreshes()
+    refreshes.remember(_sha256("old-1"), "cid", [], _answer("old-2"))
+    old = refreshes.find(_sha256("old-1"), "cid")
+    refreshes.update(_sha256("old-1"), old, _answer("old-3"))  # skips old-2
+    clocks.advance(REPLACED_REFRESH_TOKEN_MAX_AGE_SECONDS + 1)
+
+    refreshes.remember(_sha256("new-1"), "cid", [], _answer("new-2"))
+
+    assert len(refreshes) == 1
+    assert refreshes.find(_sha256("new-1"), "cid") is not None
+    assert refreshes._replaced_by_newest == {_sha256("new-2"): _sha256("new-1")}
+    assert refreshes._skipped == {}
+
+
+def test_recent_refreshes_keep_nothing_for_an_answer_without_a_refresh_token():
+    refreshes = RecentRefreshes()
+
+    refreshes.remember(_sha256("old"), "cid", [], OAuthToken(access_token="access"))
+
+    assert len(refreshes) == 0
+
+
+@pytest.mark.asyncio
+async def test_recent_refreshes_let_one_request_at_a_time_hold_a_lock_and_then_drop_it():
+    refreshes = RecentRefreshes()
+    holding = 0
+    most_holding = 0
+
+    async def hold_and_raise():
+        nonlocal holding, most_holding
+        async with refreshes.lock("token-hash"):
+            holding += 1
+            most_holding = max(most_holding, holding)
+            await asyncio.sleep(0.01)
+            holding -= 1
+            raise TokenError("invalid_grant", "test")
+
+    results = await asyncio.gather(*(hold_and_raise() for _ in range(5)), return_exceptions=True)
+
+    assert all(isinstance(result, TokenError) for result in results)
+    assert most_holding == 1
+    assert refreshes._locks == {}
+
+
+@pytest.mark.asyncio
+async def test_recent_refreshes_forget_a_refresh_when_its_client_presents_the_newest_token():
+    refreshes = RecentRefreshes()
+    refreshes.remember(_sha256("old"), "cid", [], _answer("newest"))
+
+    await refreshes.end_on_newest_token(_sha256("newest"), "other-cid")
+    kept_for_other_client = len(refreshes)
+    await refreshes.end_on_newest_token(_sha256("newest"), "cid")
+
+    assert kept_for_other_client == 1
+    assert len(refreshes) == 0
+    assert refreshes._replaced_by_newest == {}

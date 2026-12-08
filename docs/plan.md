@@ -9,8 +9,8 @@ Open work is in the backlog, by priority: Next, Soon and Someday. The maintainer
 **S-02:** stop logouts when a refresh answer is lost. Ends with a release.
 
 - [x] **Login:** decide DR-006, how long a replaced refresh token keeps working
-- [ ] **Login:** implement DR-006 in `RedmineProvider`, with tests
-- [ ] **Docs:** update `docs/architecture.md`, DR-005 and `CHANGELOG.md`
+- [x] **Login:** implement DR-006 in `RedmineProvider`, with tests
+- [x] **Docs:** update `docs/architecture.md`, DR-005 and `CHANGELOG.md`
 
 ## Backlog
 

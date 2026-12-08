@@ -99,7 +99,7 @@ One row per decision, plus a section with **Context**, **Options**, **Decision**
 **Consequences.**
 - The move needs no source change. `pyproject.toml`, `AGENTS.md`, `docs/architecture.md`, `README.md` and `CHANGELOG.md` change, and tests for the server start, the protocol versions and the refresh path are added.
 - New clients use the sessionless protocol, so no feature may depend on MCP session state (RISK-004).
-- A replaced refresh token presented after 60 seconds logs the user out. The S-01 fix that accepts it again within 60 seconds builds on 4.x.
+- A replaced refresh token presented after 60 seconds logs the user out. The S-01 fix that accepts it again within 60 seconds builds on 4.x. DR-006 replaces this fix: the replaced token now works until the client uses the new one, for at most 7 days.
 - `_extract_upstream_claims` also runs on the silent refresh, so RISK-001 narrows to restarts.
 - A login store on a volume survives later FastMCP upgrades, since its format and keys did not change.
 - DR-001 is superseded.
@@ -131,7 +131,7 @@ FastMCP 4.2.7 has no setting for this. FastMCP issue [#4901](https://github.com/
 
 - A replaced refresh token keeps working until the client first presents the newest refresh token issued for it, and at most 7 days after the refresh. After that, it goes to FastMCP, which ends the grant (RFC 9700 § 4.14.2).
 - A repeat within 60 seconds of the refresh gets the stored answer, as today. This covers concurrent refreshes, where a fresh pair would skip the token the other request has just received.
-- A later repeat gets a fresh pair. FastMCP cannot refresh with the old token itself: on rotation, `exchange_refresh_token` deletes the old token's JTI mapping and refresh token record, and checks both on the next refresh. Issuing tokens directly would need FastMCP's private stores. Instead, the newest refresh token from the stored answer is passed to `super().load_refresh_token` and `super().exchange_refresh_token`. Both are public, and FastMCP then records that token as rotated, so a later use of it ends the grant. This needs no private API.
+- A later repeat gets a fresh pair. FastMCP cannot refresh with the old token itself: on rotation, `exchange_refresh_token` deletes the old token's JTI mapping and refresh token record, and checks both on the next refresh. Issuing tokens directly would need FastMCP's private stores. Instead, the newest refresh token from the stored answer is passed to `super().load_refresh_token` and `super().exchange_refresh_token`. Both are public, and FastMCP then records that token as rotated. FastMCP ends the grant on a later use of it only after its own 60-second grace, so `RedmineProvider` keeps the hash of that skipped token for 7 days and ends the grant with the public `revoke_token` on its first use. This needs no private API.
 - The state stays in process memory. Keeping it in FastMCP's encrypted store needs either the private `_client_storage` or a copy of FastMCP's store setup passed in as `client_storage`, and FastMCP never cleans up a store passed in. It would also put live tokens on disk, where FastMCP keeps only hashes of its own refresh tokens. A restart matters only when it falls between a lost answer and the repeat.
 - Longer access tokens are not part of this decision.
 
