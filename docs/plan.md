@@ -28,6 +28,7 @@ Open work is in the backlog, by priority: Next, Soon and Someday. The maintainer
 - **Reading:** `list_wiki_pages` tool
 - **Reading:** search wiki pages
 - **Drafts:** `status_id` in `draft_new_issue`
+- **Drafts:** a long draft link can fail when the user is not logged in to Redmine, because the login redirect carries the whole link and a proxy may reject it; warn in the result when a link is longer than a set limit, and say to log in first
 
 ### Soon
 
