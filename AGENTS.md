@@ -46,6 +46,7 @@ A remote MCP server, built with FastMCP 4 (Python), that connects AI agents to a
 - **Conventional Commits:** `type(scope): summary`, imperative, lower case after the colon, no trailing period, 72 characters at most. Body only when the why is not obvious.
 - **Branches:** small changes and documents go straight to `main`. Branches (`feature/…`, `fix/…`) and pull requests are for large code changes such as feature requests, when the maintainer asks for them (maintainer, 2026-10-13).
 - **Version bump:** a standalone `chore: bump version to X.Y.Z` commit on `main` after the work merges, with the `[Unreleased]` CHANGELOG section renamed in the same commit, then an annotated tag `vX.Y.Z`.
+- **Release:** at the end, prepare a GitHub Release for the tag and create it after the maintainer confirms. Its notes say briefly what was added, changed or fixed, under the CHANGELOG headings, without the detail.
 - **Every commit is previewed** (`git status`, `git diff --cached`, message) and made only after the maintainer confirms. Stage and commit by explicit path.
 - **Author:** `Tolga Uzun <tolgauzun@gmail.com>` (set in the clone's git config).
 - **No AI attribution** in commits or pull requests: no `Co-Authored-By:`, no "Generated with", no robot emoji. This overrides any tool default.
