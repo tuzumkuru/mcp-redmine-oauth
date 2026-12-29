@@ -10,7 +10,7 @@ One row per decision, plus a section with **Context**, **Options**, **Decision**
 | DR-004 | How changes are tested | decided | Every change is tested in CI, including against a real Redmine (6.1 and 7.0), before release |
 | DR-005 | Move to FastMCP 4.x | decided | `fastmcp>=4.2.7,<5`; replaces DR-001 |
 | DR-006 | Refresh answers the client never stored | decided | A replaced refresh token works until the client uses the new one, at most 7 days; a late repeat gets a fresh token pair |
-| DR-007 | Consent screen for MCP clients | decided | FastMCP's consent page at every sign-in (`require_authorization_consent=True`) |
+| DR-007 | Consent screen for MCP clients | decided | FastMCP's consent page at every sign-in by default; `MCP_CONSENT_SCREEN` = `on`, `remember` or `off` |
 
 ---
 
@@ -173,9 +173,12 @@ The page shows the server's name, icon and website from the `FastMCP` object. It
 
 **Decision.** `require_authorization_consent=True`. Decided by the maintainer on 2026-12-28. `"remember"` was considered first and dropped: FastMCP shows the page anyway for every sign-in that arrives from another site, such as claude.ai, Gemini Enterprise or a link in an email, so it would save the page only for clients that open the browser themselves, such as Claude Code.
 
+The setting is the operator's choice, because the server is public and used elsewhere. `MCP_CONSENT_SCREEN` takes `on` (the default, `True`), `remember` (`"remember"`) or `off` (`False`); any other value stops the server at startup. `off` breaks the MCP MUST quoted above, and FastMCP logs a warning at startup. Added by the maintainer on 2026-12-28.
+
 **Consequences.**
 
 - The page appears at every sign-in, for every client. It does not appear on token refreshes or tool calls. A login lasts as long as the client keeps refreshing: FastMCP gives its refresh token the upstream lifetime, or one year when Redmine sends none. So a user sees the page when a client connects for the first time, and again only after the login is lost.
 - Logged-in users are not affected. They see the page at their next sign-in.
 - The page shows the server's name from the `FastMCP` object.
-- `RedmineProvider`'s default changes, tests cover the page and a sign-in without approval, and the login flow in `docs/architecture.md` gets the consent step. RISK-003 is closed.
+- With `remember`, FastMCP keeps approvals in a browser cookie keyed on the client ID, redirect URI and scopes, and still shows the page for every sign-in that arrives from another site.
+- `RedmineProvider`'s default changes, `server.py` reads `MCP_CONSENT_SCREEN`, tests cover the page, a sign-in without approval and each value of the setting, and the login flow in `docs/architecture.md` gets the consent step. RISK-003 is closed.
