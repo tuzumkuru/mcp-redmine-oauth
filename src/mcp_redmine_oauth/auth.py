@@ -19,7 +19,7 @@ import asyncio
 import hashlib
 import time
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from key_value.aio.protocols import AsyncKeyValue
@@ -127,7 +127,7 @@ class RedmineProvider(OAuthProxy):
         allowed_client_redirect_uris: list[str] | None = None,
         client_storage: AsyncKeyValue | None = None,
         jwt_signing_key: str | bytes | None = None,
-        require_authorization_consent: bool = False,
+        require_authorization_consent: bool | Literal["remember"] = True,
     ):
         redmine_url = redmine_url.rstrip("/")
 

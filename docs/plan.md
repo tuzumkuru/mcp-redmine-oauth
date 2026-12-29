@@ -6,11 +6,10 @@ Open work is in the backlog, by priority: Next, Soon and Someday. The maintainer
 
 ## Current sprint
 
-**S-02:** stop logouts when a refresh answer is lost. Ends with a release.
+**S-03:** turn the consent screen on (DR-007). Ends with a release.
 
-- [x] **Login:** decide DR-006, how long a replaced refresh token keeps working
-- [x] **Login:** implement DR-006 in `RedmineProvider`, with tests
-- [x] **Docs:** update `docs/architecture.md`, DR-005 and `CHANGELOG.md`
+- [x] **Login:** consent screen on in `RedmineProvider`, with tests (DR-007)
+- [x] **Docs:** `docs/architecture.md` login flow, RISK-003, `CHANGELOG.md`
 
 ## Backlog
 
@@ -35,7 +34,6 @@ Open work is in the backlog, by priority: Next, Soon and Someday. The maintainer
 - **Login:** keep the granted scopes in FastMCP's token and remove `_scope_store` (RISK-001)
 - **Login:** hide tools the user's scopes do not allow (RISK-004)
 - **Login:** read-only mode: no write scopes requested, write tools refused
-- **Login:** decide the consent screen setting (RISK-003)
 - **Login:** on `invalid_scope`, say which scopes to enable on the Redmine OAuth app
 - **Login:** consent per MCP client
 - **Login:** per-project agent permissions, narrower than the user's own

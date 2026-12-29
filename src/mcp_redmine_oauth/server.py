@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 from importlib.metadata import version
+from typing import Literal
 
 from dotenv import load_dotenv
 from fastmcp import FastMCP
@@ -45,6 +46,22 @@ if MCP_JWT_SIGNING_KEY and len(MCP_JWT_SIGNING_KEY) < MIN_JWT_SIGNING_KEY_LENGTH
         "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(32))\""
     )
 
+
+def parse_consent_screen(value: str | None) -> bool | Literal["remember"]:
+    """Map MCP_CONSENT_SCREEN to FastMCP's require_authorization_consent (DR-007)."""
+    setting = (value or "").strip().lower() or "on"
+    if setting == "on":
+        return True
+    if setting == "remember":
+        return "remember"
+    if setting == "off":
+        return False
+    raise SystemExit(f"MCP_CONSENT_SCREEN must be on, remember or off, not {value!r}.")
+
+
+# Consent page before the Redmine login: on (default), remember or off. See DR-007.
+MCP_CONSENT_SCREEN = parse_consent_screen(os.environ.get("MCP_CONSENT_SCREEN"))
+
 # FastMCP server (auth added after tool registration so scopes can be auto-collected)
 mcp = FastMCP(
     name="Redmine FastMCP Server with OAuth",
@@ -74,6 +91,7 @@ auth = RedmineProvider(
     base_url=MCP_BASE_URL,
     scopes=get_effective_scopes(),
     jwt_signing_key=MCP_JWT_SIGNING_KEY,
+    require_authorization_consent=MCP_CONSENT_SCREEN,
 )
 mcp.auth = auth
 

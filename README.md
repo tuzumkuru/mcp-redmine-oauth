@@ -104,6 +104,7 @@ The image sets `FASTMCP_CHECK_FOR_UPDATES=off`, so the server does not ask PyPI 
 | `MCP_BASE_URL` | No | `http://localhost:MCP_PORT` | Public-facing URL used for OAuth redirects |
 | `MCP_JWT_SIGNING_KEY` | No | _(derived from `REDMINE_CLIENT_SECRET`)_ | Key that signs the server's tokens and encrypts its login store, at least 32 characters; the server does not start with a shorter one. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Setting it on a running deployment logs everyone out once; never change it afterwards |
 | `REDMINE_PUBLIC_URL` | No | `REDMINE_URL` | Redmine URL as users open it in a browser, used in draft links. Set it when the server reaches Redmine at an internal address |
+| `MCP_CONSENT_SCREEN` | No | `on` | Consent page that names the client before the Redmine login: `on` at every sign-in, `remember` to skip it for a client the browser already approved, or `off`. `off` breaks the MCP spec's consent requirement (DR-007); the server does not start with any other value |
 
 ## Available Tools & Resources
 

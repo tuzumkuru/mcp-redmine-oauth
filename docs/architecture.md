@@ -28,12 +28,14 @@ The server answers MCP on `/mcp` and chooses the protocol version per connection
 FastMCP 4's `OAuthProxy` is used. It bridges Redmine's OAuth 2.0 endpoints to the MCP client, handling the confidential client exchange server-side.
 
 1. MCP client connects to FastMCP and discovers OAuth metadata via `/.well-known/oauth-authorization-server`.
-2. Client redirects the user to Redmine's authorization endpoint (with auto-collected scopes, filtered by `REDMINE_SCOPES` if set).
-3. After user consent, Redmine sends the authorization code to FastMCP's `/auth/callback`.
-4. FastMCP performs the back-channel code exchange using `REDMINE_CLIENT_ID` + `REDMINE_CLIENT_SECRET`.
-5. FastMCP stores the Redmine access token + refresh token encrypted in the token store.
-6. FastMCP issues its own short-lived JWT to the MCP client.
-7. **The MCP client only ever sees the FastMCP JWT — the Redmine token never leaves the server.**
+2. Client sends the user to FastMCP's `/authorize`.
+3. FastMCP shows its own consent page, which names the client and its redirect URI, with Allow and Deny. It does so at every sign-in, and binds the sign-in to the browser that pressed Allow with a signed cookie (DR-007). Deny sends `access_denied` back to the client.
+4. After Allow, FastMCP redirects the user to Redmine's authorization endpoint (with auto-collected scopes, filtered by `REDMINE_SCOPES` if set). Redmine may then show its own authorization page, which names the server, not the client.
+5. After user consent, Redmine sends the authorization code to FastMCP's `/auth/callback`. FastMCP refuses it without the consent cookie.
+6. FastMCP performs the back-channel code exchange using `REDMINE_CLIENT_ID` + `REDMINE_CLIENT_SECRET`.
+7. FastMCP stores the Redmine access token + refresh token encrypted in the token store.
+8. FastMCP issues its own short-lived JWT to the MCP client.
+9. **The MCP client only ever sees the FastMCP JWT — the Redmine token never leaves the server.**
 
 For subsequent requests:
 - Client sends `Authorization: Bearer <fastmcp-jwt>` with every MCP request.
@@ -152,6 +154,7 @@ async def search_issues(query: str) -> str: ...
 | `MCP_PORT` | No | `8000` | FastMCP bind port |
 | `MCP_BASE_URL` | No | `http://localhost:MCP_PORT` | Public-facing URL for OAuth redirects |
 | `MCP_JWT_SIGNING_KEY` | No | _(derived from `REDMINE_CLIENT_SECRET`)_ | Key material for the JWT signing key and the login store's key and folder; at least 32 characters (see Token Storage) |
+| `MCP_CONSENT_SCREEN` | No | `on` | Passed to `RedmineProvider` as `require_authorization_consent`: `on` (`True`), `remember` (`"remember"`) or `off` (`False`); any other value stops the server. `off` breaks the MCP spec's consent requirement (DR-007) |
 
 The Docker image also sets `FASTMCP_CHECK_FOR_UPDATES=off`, so FastMCP's start banner makes no call to PyPI to look for a newer release.
 

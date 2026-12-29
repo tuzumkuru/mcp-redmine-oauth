@@ -6,7 +6,7 @@ One row per risk, plus a section where a risk needs detail. Scoring: likelihood 
 |----|-------|------------|--------|-------|------------|--------|
 | RISK-001 | Server treats a user as having every scope after a restart | H | M | high | Keep scopes in the FastMCP token | open |
 | RISK-002 | Recreating the container logs every user out | H | M | high | Login store on a volume; set `MCP_JWT_SIGNING_KEY` so the store does not depend on `REDMINE_CLIENT_SECRET`; keep that key and `MCP_BASE_URL` unchanged | open |
-| RISK-003 | Consent screen is off, so the confused-deputy protection is off | M | H | high | Decide the consent setting | open |
+| RISK-003 | Consent screen is off, so the confused-deputy protection is off | M | H | high | FastMCP's consent page at every sign-in (DR-007) | resolved |
 | RISK-004 | Per-session tool hiding will not work on the sessionless MCP protocol | M | M | medium | Use per-tool scope checks, not session state | open |
 | RISK-005 | Clients whose metadata lists a fixed loopback port (e.g. GitHub Copilot CLI) cannot log in | M | L | low | Watch; `enable_cimd=False` if needed | monitoring |
 

@@ -15,7 +15,11 @@ above it. The CHANGELOG update belongs in the **same commit** as the version bum
 
 ### Added
 
+- `MCP_CONSENT_SCREEN` setting: `on` (default), `remember` or `off` (DR-007).
+
 ### Changed
+
+- The server shows FastMCP's consent page at every sign-in, naming the client that asks (DR-007). Before, it was off, so a client registered by anyone could get a user's sign-in without the user seeing which client asked.
 
 ### Fixed
 

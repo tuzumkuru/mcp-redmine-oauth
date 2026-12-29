@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import re
 import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -103,6 +104,7 @@ def test_verifier_uses_stored_scopes_when_present():
 
 REDMINE_URL = "https://redmine.example.com"
 CLIENT_REDIRECT_URI = "http://localhost:3333/callback"
+CLIENT_NAME = "Test MCP Client"
 PKCE_VERIFIER = "pkce-verifier-" + "x" * 40
 PKCE_CHALLENGE = (
     base64.urlsafe_b64encode(hashlib.sha256(PKCE_VERIFIER.encode()).digest()).rstrip(b"=").decode()
@@ -198,19 +200,24 @@ def _query_param(url: str, name: str) -> str:
     return parse_qs(urlsplit(url).query)[name][0]
 
 
-async def _log_in(http) -> tuple[str, dict]:
-    """Register a client and log in through the proxy; return the client ID and its tokens."""
+async def _register(http) -> str:
+    """Register a client with dynamic client registration; return its client ID."""
     registration = await http.post(
         "/register",
         json={
+            "client_name": CLIENT_NAME,
             "redirect_uris": [CLIENT_REDIRECT_URI],
             "token_endpoint_auth_method": "none",
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
         },
     )
-    client_id = registration.json()["client_id"]
-    to_redmine = await http.get(
+    return registration.json()["client_id"]
+
+
+async def _authorize(http, client_id: str) -> httpx.Response:
+    """Start a sign-in as the client would; FastMCP answers with a redirect."""
+    return await http.get(
         "/authorize",
         params={
             "response_type": "code",
@@ -221,6 +228,26 @@ async def _log_in(http) -> tuple[str, dict]:
             "state": "client-state",
         },
     )
+
+
+async def _answer_consent(http, consent_page: httpx.Response, action: str) -> httpx.Response:
+    """Press Allow ("approve") or Deny ("deny") on FastMCP's consent page."""
+    return await http.post(
+        "/consent",
+        data={
+            "txn_id": _query_param(str(consent_page.url), "txn_id"),
+            "csrf_token": re.search(r'name="csrf_token" value="([^"]+)"', consent_page.text)[1],
+            "action": action,
+        },
+    )
+
+
+async def _log_in(http) -> tuple[str, dict]:
+    """Register a client and log in through the proxy; return the client ID and its tokens."""
+    client_id = await _register(http)
+    to_consent = await _authorize(http, client_id)
+    consent_page = await http.get(to_consent.headers["location"])
+    to_redmine = await _answer_consent(http, consent_page, "approve")
     to_client = await http.get(
         "/auth/callback",
         params={"code": "redmine-code", "state": _query_param(to_redmine.headers["location"], "state")},
@@ -293,6 +320,96 @@ async def test_login_gives_a_token_that_carries_the_redmine_scopes(mcp, provider
 
     assert access.token == "rm-access-1"
     assert access.scopes == LOGIN_SCOPES.split()
+
+
+# --- Consent page (DR-007) ---
+
+
+def test_provider_shows_the_consent_page_by_default():
+    provider = RedmineProvider(
+        redmine_url=REDMINE_URL,
+        client_id="cid",
+        client_secret="csec",
+        base_url="http://127.0.0.1",
+    )
+
+    assert provider._require_authorization_consent is True
+
+
+@pytest.mark.asyncio
+async def test_sign_in_goes_to_the_consent_page_before_redmine(mcp):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        to_consent = await _authorize(http, await _register(http))
+
+    assert to_consent.status_code in (302, 303, 307)
+    location = urlsplit(to_consent.headers["location"])
+    assert (location.netloc, location.path) == ("127.0.0.1", "/consent")
+
+
+@pytest.mark.asyncio
+async def test_consent_page_names_the_client_and_its_redirect_uri(mcp):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        to_consent = await _authorize(http, await _register(http))
+        consent_page = await http.get(to_consent.headers["location"])
+
+    assert consent_page.status_code == 200
+    assert consent_page.headers["content-type"].startswith("text/html")
+    assert CLIENT_NAME in consent_page.text
+    assert CLIENT_REDIRECT_URI in consent_page.text
+
+
+@pytest.mark.asyncio
+async def test_allow_on_the_consent_page_goes_to_redmine(mcp):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        to_consent = await _authorize(http, await _register(http))
+        consent_page = await http.get(to_consent.headers["location"])
+        to_redmine = await _answer_consent(http, consent_page, "approve")
+
+    assert to_redmine.status_code == 302
+    assert to_redmine.headers["location"].startswith(f"{REDMINE_URL}/oauth/authorize?")
+
+
+@pytest.mark.asyncio
+async def test_deny_on_the_consent_page_returns_access_denied_to_the_client(mcp, redmine):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        to_consent = await _authorize(http, await _register(http))
+        consent_page = await http.get(to_consent.headers["location"])
+        to_client = await _answer_consent(http, consent_page, "deny")
+
+    location = to_client.headers["location"]
+    assert to_client.status_code == 302
+    assert location.startswith(f"{CLIENT_REDIRECT_URI}?")
+    assert _query_param(location, "error") == "access_denied"
+    assert _query_param(location, "state") == "client-state"
+    assert redmine.issued == 0
+
+
+@pytest.mark.asyncio
+async def test_redmine_callback_for_a_sign_in_nobody_approved_is_refused(mcp, redmine):
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        to_consent = await _authorize(http, await _register(http))
+        txn_id = _query_param(to_consent.headers["location"], "txn_id")
+        callback = await http.get("/auth/callback", params={"code": "redmine-code", "state": txn_id})
+
+    assert callback.status_code == 403
+    assert redmine.issued == 0
+
+
+@pytest.mark.asyncio
+async def test_redmine_callback_in_another_browser_than_the_one_that_approved_is_refused(mcp, redmine):
+    """An attacker approves their own client, then sends the Redmine link to a user."""
+    async with asgi_server(mcp) as running, running.http_client() as http:
+        to_consent = await _authorize(http, await _register(http))
+        consent_page = await http.get(to_consent.headers["location"])
+        to_redmine = await _answer_consent(http, consent_page, "approve")
+        http.cookies.clear()
+        callback = await http.get(
+            "/auth/callback",
+            params={"code": "redmine-code", "state": _query_param(to_redmine.headers["location"], "state")},
+        )
+
+    assert callback.status_code == 403
+    assert redmine.issued == 0
 
 
 @pytest.mark.asyncio

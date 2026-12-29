@@ -55,6 +55,7 @@ OAUTH_ROUTES = {
     "/token",
     "/register",
     "/auth/callback",
+    "/consent",
 }
 
 HANDSHAKE_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25"]
@@ -77,6 +78,7 @@ def server():
         mp.setenv("MCP_BASE_URL", "http://127.0.0.1")
         mp.delenv("REDMINE_SCOPES", raising=False)
         mp.delenv("MCP_JWT_SIGNING_KEY", raising=False)
+        mp.delenv("MCP_CONSENT_SCREEN", raising=False)
         return importlib.import_module("mcp_redmine_oauth.server")
 
 
@@ -138,6 +140,11 @@ async def test_server_registers_all_resources(server):
 @pytest.mark.asyncio
 async def test_server_registers_all_prompts(server):
     assert {p.name for p in await server.mcp.list_prompts()} == PROMPTS
+
+
+def test_server_shows_the_consent_page_at_every_sign_in(server):
+    """DR-007: with MCP_CONSENT_SCREEN unset, the consent page is on."""
+    assert server.auth._require_authorization_consent is True
 
 
 def test_http_app_serves_mcp_and_oauth_routes(server):
@@ -204,25 +211,34 @@ def store_parent(tmp_path, monkeypatch):
     return tmp_path / "oauth-proxy"
 
 
-def _start_server(monkeypatch, client_secret: str, signing_key: str | None):
+def _set_or_unset(monkeypatch, name: str, value: str | None) -> None:
+    if value is None:
+        monkeypatch.delenv(name, raising=False)
+    else:
+        monkeypatch.setenv(name, value)
+
+
+def _start_server(
+    monkeypatch, client_secret: str, signing_key: str | None, consent_screen: str | None = None
+):
     """Import server.py afresh, as a start with these settings would; sys.modules is restored."""
     monkeypatch.setenv("REDMINE_URL", "https://redmine.example.com")
     monkeypatch.setenv("REDMINE_CLIENT_ID", "cid")
     monkeypatch.setenv("REDMINE_CLIENT_SECRET", client_secret)
     monkeypatch.setenv("MCP_BASE_URL", "http://127.0.0.1")
     monkeypatch.delenv("REDMINE_SCOPES", raising=False)
-    if signing_key is None:
-        monkeypatch.delenv("MCP_JWT_SIGNING_KEY", raising=False)
-    else:
-        monkeypatch.setenv("MCP_JWT_SIGNING_KEY", signing_key)
+    _set_or_unset(monkeypatch, "MCP_JWT_SIGNING_KEY", signing_key)
+    _set_or_unset(monkeypatch, "MCP_CONSENT_SCREEN", consent_screen)
     monkeypatch.delitem(sys.modules, "mcp_redmine_oauth.server", raising=False)
     with patch("dotenv.load_dotenv"):
         return importlib.import_module("mcp_redmine_oauth.server")
 
 
-def _provider_kwargs(monkeypatch, signing_key: str | None) -> dict:
+def _provider_kwargs(
+    monkeypatch, signing_key: str | None, consent_screen: str | None = None
+) -> dict:
     with patch("mcp_redmine_oauth.auth.RedmineProvider", wraps=RedmineProvider) as provider:
-        _start_server(monkeypatch, "csec", signing_key)
+        _start_server(monkeypatch, "csec", signing_key, consent_screen)
     return provider.call_args.kwargs
 
 
@@ -261,6 +277,44 @@ def test_without_signing_key_a_new_client_secret_changes_the_store_folder(
     _start_server(monkeypatch, "new-secret", None)
 
     assert len(list(store_parent.iterdir())) == 2
+
+
+# --- Consent screen setting (DR-007) ---
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, True),
+        ("", True),
+        ("on", True),
+        ("ON", True),
+        (" remember ", "remember"),
+        ("off", False),
+    ],
+    ids=["unset", "empty", "on", "ON", "remember-with-spaces", "off"],
+)
+def test_consent_screen_values(server, value, expected):
+    assert server.parse_consent_screen(value) == expected
+
+
+def test_unknown_consent_screen_value_stops_the_server(server):
+    with pytest.raises(SystemExit) as stop:
+        server.parse_consent_screen("yes")
+
+    message = str(stop.value)
+    assert "MCP_CONSENT_SCREEN" in message
+    assert all(value in message for value in ("on", "remember", "off"))
+
+
+def test_consent_screen_setting_is_passed_to_the_provider(store_parent, monkeypatch):
+    kwargs = _provider_kwargs(monkeypatch, None, consent_screen="off")
+    assert kwargs["require_authorization_consent"] is False
+
+
+def test_consent_screen_remember_reaches_the_provider(store_parent, monkeypatch):
+    started = _start_server(monkeypatch, "csec", None, consent_screen="remember")
+    assert started.auth._require_authorization_consent == "remember"
 
 
 def test_update_check_off_makes_no_pypi_call(monkeypatch):
