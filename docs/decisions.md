@@ -10,6 +10,7 @@ One row per decision, plus a section with **Context**, **Options**, **Decision**
 | DR-004 | How changes are tested | decided | Every change is tested in CI, including against a real Redmine (6.1 and 7.0), before release |
 | DR-005 | Move to FastMCP 4.x | decided | `fastmcp>=4.2.7,<5`; replaces DR-001 |
 | DR-006 | Refresh answers the client never stored | decided | A replaced refresh token works until the client uses the new one, at most 7 days; a late repeat gets a fresh token pair |
+| DR-007 | Consent screen for MCP clients | decided | FastMCP's consent page at every sign-in (`require_authorization_consent=True`) |
 
 ---
 
@@ -146,3 +147,35 @@ FastMCP 4.2.7 has no setting for this. FastMCP issue [#4901](https://github.com/
 - A client session that stored the answer while another session sent the old token late is logged out when it uses the skipped token. Cloudflare's library rejects such a token too.
 - DR-005's consequence about the 60-second fix and the refresh paragraph in `docs/architecture.md` change with the code.
 - Claude Code has open issues of its own in which sessions send a spent refresh token, such as [#114250](https://github.com/anthropics/claude-code/issues/114250), seen against Cloudflare's library. This removes the server's part, so not every logout goes away.
+
+## DR-007 — Consent screen for MCP clients
+
+**Context.** `RedmineProvider` passes `require_authorization_consent=False` to `OAuthProxy`, so FastMCP's consent screen is off. It has been off since the first version (RISK-003). It was turned off to avoid two consent pages in a row, FastMCP's and Redmine's (the maintainer, 2026-12-28). Client registration at `/register` is open, and all clients reach Redmine through the server's one Redmine OAuth app. Redmine's own authorization page therefore names the server, never the MCP client. An attacker can register a client with their own redirect URI and send a user a sign-in link. If Redmine does not show its page again, which Doorkeeper may skip for an app the user has already approved (not checked), the user's authorization code goes to the attacker, who redeems it with their own PKCE verifier.
+
+The [MCP specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations#confused-deputy-problem) says: "MCP proxy servers using static client IDs **MUST** obtain user consent for each dynamically registered client before forwarding to third-party authorization servers (which may require additional consent)." FastMCP's default is `True`, and its docstring says that turning it off removes "FastMCP's consent and browser binding checks" and that "ordinary upstream consent is not equivalent".
+
+FastMCP 4.2.7 offers:
+
+- `True`: a page from the server that names the client and its redirect URI, with Allow and Deny, on every sign-in. The sign-in is bound to the browser that approved it by a signed cookie.
+- `"remember"`: the same page the first time, then silent approval for the same client and redirect URI in the same browser. Cross-site navigations are still prompted.
+- `allowed_client_redirect_uris`: a list of redirect URI patterns that registered clients may use. It blocks unknown redirect URIs, but every deployment has to list its own clients.
+
+The page shows the server's name, icon and website from the `FastMCP` object. Its layout, text and language are fixed by FastMCP.
+
+**Options**
+
+| Option | For | Against |
+|--------|-----|---------|
+| Keep `False` | No change | Breaks the MCP MUST; the confused-deputy attack stays open |
+| `True` | FastMCP's default; strongest protection; sign-ins are rare because refresh tokens keep logins | One more page at each sign-in |
+| `"remember"` | One more page only the first time per client and browser | Weaker than `True`, by FastMCP's own description |
+| `allowed_client_redirect_uris` only | No extra page | Each deployment must list its clients' redirect URIs; a new client fails until it is added; does not meet the MCP MUST |
+
+**Decision.** `require_authorization_consent=True`. Decided by the maintainer on 2026-12-28. `"remember"` was considered first and dropped: FastMCP shows the page anyway for every sign-in that arrives from another site, such as claude.ai, Gemini Enterprise or a link in an email, so it would save the page only for clients that open the browser themselves, such as Claude Code.
+
+**Consequences.**
+
+- The page appears at every sign-in, for every client. It does not appear on token refreshes or tool calls. A login lasts as long as the client keeps refreshing: FastMCP gives its refresh token the upstream lifetime, or one year when Redmine sends none. So a user sees the page when a client connects for the first time, and again only after the login is lost.
+- Logged-in users are not affected. They see the page at their next sign-in.
+- The page shows the server's name from the `FastMCP` object.
+- `RedmineProvider`'s default changes, tests cover the page and a sign-in without approval, and the login flow in `docs/architecture.md` gets the consent step. RISK-003 is closed.
